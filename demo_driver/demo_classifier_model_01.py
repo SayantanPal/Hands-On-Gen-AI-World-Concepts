@@ -9,7 +9,7 @@ def witness_small_label_classifier_speed_over_a_full_text_generating_llm() -> No
         "Amazon maintains steady growth amid economic slowdown", # Neutral
         "Nvidia shares surge after strong AI chip demand drives record quarterly revenue" # Positive
     ]
-    ]
+
     for h in headlines:
         print(h, "→", finbert(h)[0])     # e.g. {'label': 'positive', 'score': 0.93}
 

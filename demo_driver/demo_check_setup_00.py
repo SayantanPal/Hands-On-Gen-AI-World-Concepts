@@ -5,7 +5,7 @@ Run this first.
 It checks Python, the packages, Tesseract (for OCR), the embedding model, the reranker, and your LLM key, and 
 tells you how to fix anything that is missing.
 
-    uv run --active python demo_driver/demo_check_setup.py
+    uv run --active python demo_driver/demo_check_setup_00.py
 
 Nothing here is required except Python + `uv add --active -r requirements.txt` or `uv pip install -r requirements.txt`.
 Everything else has a fallback, and the project lab output tells you what you will miss.

@@ -105,7 +105,10 @@ def _text_blocks_with_headings(page, skip_rects) -> list[tuple[float, str]]:
         out.append((b["bbox"][1], text))
     return out
 
-
+"""
+PDF stores characters at x/y positions, not sentences. 
+Reading order, columns and tables must be reconstructed
+"""
 def extract_pdf(path: Path, ocr: bool = True, min_chars: int = 50, min_image_share: float = 0.05,
                 dpi: int = 200) -> list[Page]:
     """Extract a PDF page by page, routing each page (and each image block) to the right method.
@@ -121,7 +124,7 @@ def extract_pdf(path: Path, ocr: bool = True, min_chars: int = 50, min_image_sha
         for number, page in enumerate(pdf, start=1):
             text = page.get_text("text")
             images = page.get_image_info()
-            page_area = page.rect.width * page.rect.height
+            # page_area = page.rect.width * page.rect.height
 
             # ---- Route 1: a scanned page -> OCR the whole page
             if len(text.strip()) < min_chars and images:
@@ -129,10 +132,11 @@ def extract_pdf(path: Path, ocr: bool = True, min_chars: int = 50, min_image_sha
                 pages.append(Page(number, ocr_text.strip(), method="ocr"))
                 continue
 
-            # ---- Route 2: a digital page -> tables + text blocks (+ OCR for big images)
-            parts: list[tuple[float, str]] = []  # (y position on page, text) so we keep reading order
+            # ---- Route 2: a digital page -> tables + text blocks (+ OCR only for big images)
             tables = page.find_tables().tables
             table_rects = [pymupdf.Rect(t.bbox) for t in tables]
+
+            parts: list[tuple[float, str]] = []  # (y position on page, text) so we keep reading order
             for t in tables:
                 parts.append((t.bbox[1], t.to_markdown().strip()))
 
@@ -140,14 +144,16 @@ def extract_pdf(path: Path, ocr: bool = True, min_chars: int = 50, min_image_sha
                 parts.append((y0, block_text))
 
             method = "digital" if not tables else "digital+table"
-            for info in images:
-                rect = pymupdf.Rect(info["bbox"])
-                if rect.width * rect.height < min_image_share * page_area:
+            
+            for img_info in images:
+                img_rect = pymupdf.Rect(img_info["bbox"])
+                # min_image_share = threshold measure of how big the image should be at least to be OCR scanned 
+                if img_rect.width * img_rect.height < min_image_share * page.rect.width * page.rect.height:
                     continue  # skip logos and icons
                 if ocr:
-                    ocr_text = _ocr_page_region(page, rect=rect, dpi=dpi, psm=6).strip()
+                    ocr_text = _ocr_page_region(page, rect=img_rect, dpi=dpi, psm=6).strip()
                     if ocr_text:
-                        parts.append((rect.y0, ocr_text))
+                        parts.append((img_rect.y0, ocr_text))
                         method = "mixed"
 
             parts.sort(key=lambda p: p[0])  # simple top-to-bottom order (fine for 1-column pages)
@@ -277,7 +283,7 @@ def extract_csv(path: Path, title: str | None = None) -> list[Page]:
 
 # ----------------------------------------------------------------------------- dispatcher
 
-# extracts document by auto-detecing doc type and dispatching to the appropriate extractor function
+# extracts document by auto-detecing doc extension type and dispatching to the appropriate extractor function
 def extract_file(path: Path, ocr: bool = True, title: str | None = None) -> list[Page]:
     _require_file(path)
     suffix = path.suffix.lower()
