@@ -25,6 +25,7 @@ from demo_driver.my_trip_planner_demo.sqlite_db_calls_demo import fetch_place_fa
 from config import banner, event_banner, step, prettify_in_table_display, single_line
 import json
 import time
+from langchain_core.prompts import ChatPromptTemplate
 
 # ---------------------------------------------------------------------------
 # Tool functions (plain Python — no @tool decorator needed for RawLLM)
@@ -143,7 +144,6 @@ TOOL_FN_MAP = {t["name"]: t["function"] for t in TOOLS}
 
 def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually() -> None:
     event_banner("TRIP EXPENSE COST EXPLAINER::=== LLM with No In-Built Tool Calling Capability: Pass Manual Tool Calling Calculated Results for Single Pass No Loop Interaction")
-    from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
     cost_breakdown_ans_response = LangChainLLM(
@@ -212,7 +212,6 @@ def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool
 
 def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence() -> None:
     event_banner("TRIP EXPENSE COST EXPLAINER::=== LLM with No In-Built Tool Calling Capability: NO Manual Tool Calling For Calculation: Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Calculation")
-    from langchain_core.prompts import ChatPromptTemplate
     test_cases = [
         {"name": "Goa Beach Trip", "trip_type": "Beach", "best_months": "Oct–Feb",  "place": "Goa",    "people": 4, "nights": 3, "stay_name": "Seaside Hostel",       "travel_mode": "train", "room_price_per_night": 3000, "travel_cost_per_person": 2800, "daily_spend_per_person": 1500},
         {"name": "Manali Trip",    "trip_type": "Hills", "best_months": "Mar-June", "place": "Manali", "people": 3, "nights": 4, "stay_name": "Old Manali Cafe Stay", "travel_mode": "train", "room_price_per_night": 2500, "travel_cost_per_person": 9000, "daily_spend_per_person": 1300},
@@ -282,7 +281,6 @@ def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_de
 
 def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation() -> None:
     event_banner("TRIP BUDGET ADJUSTMENT DECISION MAKER::=== LLM with No In-Built Tool Calling Capability: BOTH Manual Tool Calling For Partial Calculation + Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Remaining Calculation")
-    from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
     cost_breakdown_ans_response = LangChainLLM(
@@ -327,6 +325,61 @@ def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_pa
                                                             }
                                                         )
     print(f"[Chain][Trip Planner]\n{cost_breakdown_ans_response[:500]}")
+
+    print("\n\n")
+
+def demo_my_trip_advising_based_on_grounded_external_knowledge_base_instead_of_own_knowledge() -> None:
+    from demo_driver.demo_rag_concepts.demo_rag import index_sample_trip_knowledge_base_src_doc_into_vector_db, top_k_retrieve_trip_chunk_from_vector_db
+    index_sample_trip_knowledge_base_src_doc_into_vector_db()
+    queries = [
+        "Where should I go to see the sea in winter?",
+        "Is it safe to go to the mountains in the rainy season?",
+        "How do we split hotel rooms between friends?",
+        "how do we split the cost?"
+    ]
+    question_query = ("Place: {place} ({trip_type}) | Month: {month}\n"
+                      "Friends: {people} | Nights: {nights} | Budget per person: ₹{budget_per_person}\n"
+                      f"{queries[3]}")
+
+    retrieved_context = "\n\n".join(f"[S{r}] {chunk}" for r, chunk in enumerate(top_k_retrieve_trip_chunk_from_vector_db(question_query, where={"topic": "money"}), start=1))
+    ans_response = LangChainLLM(
+                                    # provider="ollama", model="llama3.1:8b"
+                                ).chain(
+
+                                            ChatPromptTemplate.from_messages(
+                                                [
+                                                    ("system", Prompt(
+                                                                        role = "a trip planner for a group of friends. Give advice on this trip plan.",
+                                                                        task = (
+                                                                            "Answer the question using ONLY the sources below.\n"
+                                                                            "Cite sources like [S1].\n"
+                                                                            "If the answer is not in the sources, say you don't know."
+                                                                        ),
+                                                                        rag_context=f"If the answer is not in the given context, say you don't know.\n Relevant travel tips: Context:\n{retrieved_context}",
+                                                                    ).get_base_system_prompt()
+                                                     ),
+                                                    ("human",
+
+                                                     ("Place: {place} ({trip_type}) | Month: {month}\n"
+                                                      "Friends: {people} | Nights: {nights} | Budget per person: ₹{budget_per_person}\n"
+                                                      f"{question_query}")
+
+                                                     )
+                                                ]
+                                            )
+                                ).invoke(
+                                            {
+                                                "place":             "Manali",
+                                                "trip_type":         "Hills",
+                                                "month":             "July",
+                                                "people":            3,
+                                                "nights":            4,
+                                                "budget_per_person": 20000
+                                            }
+                                )
+
+
+    print(f"[Chain][Doc Grounded Trip Advisor]\nFor User Query {queries[3]}, LLM responded with: \n{ans_response[:500]}")
 
     print("\n\n")
 
@@ -843,7 +896,6 @@ def demo_react_loop_langchain_v2() -> None:
 def demo_prompt_template_chain_with_manual_tool_calling(place: str = "Goa", people: int = 5,
                                nights: int = 3, budget_per_person: float = 8000) -> None:
     """DB → tool (plain Python) → LangChain chain that explains the numbers."""
-    from langchain_core.prompts import ChatPromptTemplate
     from gen_ai_core import Prompt   # already importable
 
     print("\n" + "=" * 70)
@@ -1023,7 +1075,7 @@ def demo_prompt_template_chain_with_llm_implicit_tool_calling(place: str = "Goa"
                                   nights: int = 3, budget_per_person: float = 8000) -> None:
     """Pre-resolve the DB fetch in Python, bind ONLY compute_trip_cost, let the
     model make ONE grounded tool call — single-pass, no ReAct loop needed."""
-    from langchain_core.prompts import ChatPromptTemplate
+
     from gen_ai_core import Prompt
 
     print("\n" + "=" * 70)
@@ -1126,8 +1178,7 @@ def demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_se
         print(f"Place {place!r} not found.")
         return
     
-    # --- Step 2: call LLM with single tool --- 
-    from langchain_core.prompts import ChatPromptTemplate
+    # --- Step 2: call LLM with single tool ---
     from gen_ai_core import Prompt                                                                                                           
     user_trip_explain_result = LangChainLLM(
                                         # provider = "groq", model = "openai/gpt-oss-120b", 
@@ -1197,19 +1248,20 @@ def main() -> None:
     demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually()
     demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence()
     demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
+    demo_my_trip_advising_based_on_grounded_external_knowledge_base_instead_of_own_knowledge()
 
-    demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
-
-    demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
-    demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
-
-    demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
-    demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
-
-    demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
-    demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
-    demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
+    #
+    # demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
+    # demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
+    #
+    # demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
+    #
+    # demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
+    # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
+    # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
 
 
 if __name__ == "__main__":

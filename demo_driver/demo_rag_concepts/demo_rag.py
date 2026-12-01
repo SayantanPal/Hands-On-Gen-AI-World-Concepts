@@ -36,14 +36,14 @@ TRIP_TRAVEL_DOC_KB = [
 #     ("pack",       "Mountain weather changes fast: carry a rain jacket and warm layers even in summer.",               {"topic": "travel_tip"}),
 # ]
 
-def index_sample_trip_knowledge_base_src_doc_into_vector_db():
+def index_sample_trip_knowledge_base_src_doc_into_vector_db(docs: list[dict] = TRIP_TRAVEL_DOC_KB):
     event_banner("Embedding and storing documents in Vector DB")
 
     vector_db_collection.add(
-        ids=[d["id"] for d in TRIP_TRAVEL_DOC_KB], # [id for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
-        embeddings=embedding_model.embed_documents([d["text"] for d in TRIP_TRAVEL_DOC_KB]), # embed.embed_documents([text for id, text, meta in TRIP_TRAVEL_DOC_KB_2]) # embedding vectors
-        documents=[d["text"] for d in TRIP_TRAVEL_DOC_KB], # [text for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
-        metadatas=[d["meta"] for d in TRIP_TRAVEL_DOC_KB], # [meta for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
+        ids=[doc["id"] for doc in docs], # [id for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
+        embeddings=embedding_model.embed_documents([d["text"] for d in docs]), # embed.embed_documents([text for id, text, meta in TRIP_TRAVEL_DOC_KB_2]) # embedding vectors
+        documents=[doc["text"] for doc in docs], # [text for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
+        metadatas=[doc["meta"] for doc in docs], # [meta for id, text, meta in TRIP_TRAVEL_DOC_KB_2]
     )
     print(f"Trip Knowledge Base Collection has {vector_db_collection.count()} documents\n")
 
