@@ -28,6 +28,6 @@ def get_policy_chunks_from_single_doc(top_k_chuncks: int = 3, doc_id: str = "ref
 def demo_chunking():
     get_policy_chunks_from_single_doc()
 
-# Run with:  uv run --active python demo_driver/demo_rag_concepts/demo_text_extraction_from_doc/demo_chunking.py
+# Run with:  uv run --active python demo_driver/demo_rag_concepts/demo_chunking.py
 if __name__ == "__main__":
     demo_chunking()

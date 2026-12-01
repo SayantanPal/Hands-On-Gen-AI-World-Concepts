@@ -32,6 +32,7 @@ vendor_onboarding_mixed.pdf  2     193            Document checklist The checkli
 
 The scanned PDF has 0 characters of text: a naive RAG would silently index NOTHING from it.
 """
+# PDF stores characters at x/y positions, not sentences. Reading order, columns and tables must be reconstructed.
 def extract_text_from_pdf_by_native_extractor(pdf_files:list[str]=["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"]) -> list[dict]:   
     event_banner("Document Extraction by Native Extractor")
     all_rows_list_of_col_attr_dict = []
@@ -67,6 +68,7 @@ file                         page  route    chars of text  starts with
 vendor_onboarding_mixed.pdf  1     digital  374            Nimbu Mart | Procurement # Vendor Onboarding Guide This gu
 vendor_onboarding_mixed.pdf  2     mixed    400            Nimbu Mart | Procurement ## Document checklist The checkli
 """
+# PDF stores characters at x/y positions, not sentences. Reading order, columns and tables must be reconstructed.
 def extract_text_from_pdf_by_custom_extractor(pdf_files:list[str]=["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"]) -> list[dict]:   
     event_banner("Document Extraction by Custom Extractor")
     all_rows_list_of_col_attr_dict = []
@@ -132,42 +134,53 @@ Mandatory documents
 
 Page 2 of 2
 """
-def extract_image_text_from_pdf_by_tesseract_ocr(pdf_files:list[str]=["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"]):   
+# Scanned PDFs and photos contain only a picture of text: zero extractable characters
+# On clean typed pages, Tesseract is often as accurate, thousands of times cheaper and fully deterministic.
+def extract_image_text_from_pdf_by_tesseract_ocr(pdf_file:str = None):
     event_banner("Document Extraction by Tesseract OCR. Routing every page (and every big image) to the right method")
     step(f"Tesseract OCR available: {tesseract_available()}")
-    
-    single_line()
-    step("OCR output of the scanned warranty page")
-    print(extract_pdf(data_dir / "warranty_terms_scanned.pdf")[0].text[:700] or "(empty: install Tesseract to enable OCR)")
-    
-    single_line()
-    step("The checklist that was only an IMAGE inside the mixed PDF (found by block-level OCR)")
-    mixed = extract_pdf(data_dir / "vendor_onboarding_mixed.pdf")
-    print(mixed[-1].text[-400:])
+
+    if pdf_file is None:
+        single_line()
+        step("OCR output of the scanned warranty page")
+        # the scanned warranty PDF has 0 characters of text until OCR runs
+        print(extract_pdf(data_dir / "warranty_terms_scanned.pdf")[0].text[:700] or "(empty: install Tesseract to enable OCR)")
+
+        # Mixed pages: digital paragraphs plus a pasted screenshot or a scanned form
+        single_line()
+        # the vendor guide's checklist exists only inside an image and is found by block-level OCR
+        step("The checklist that was only an IMAGE inside the mixed PDF (found by block-level OCR)" or "(empty: install Tesseract to enable OCR)")
+        mixed = extract_pdf(data_dir / "vendor_onboarding_mixed.pdf")
+        print(mixed[-1].text[-400:])
+
+    else:
+        single_line()
+        print(extract_pdf(pdf_file)[0].text[:700] or "(empty: install Tesseract to enable OCR)")
 
 
-
-def extract_tables_from_pdf(file: str = data_dir / "travel_reimbursement_policy.pdf") -> list[str]:
+# PDF stores characters at x/y positions, not sentences. Reading order, columns and tables must be reconstructed.
+# Tables: flattened to text, "Tier-1 metro ₹3,000 ₹7,000" loses which number is which
+def extract_tables_from_pdf(pdf_file: str = data_dir / "travel_reimbursement_policy.pdf") -> list[str]:
     event_banner("Post Document Extraction: Tables stay tables")
 
     single_line()
     step("Extracting tables from the travel reimbursement policy PDF via PyMuPDF")
-    with pymupdf.open(file) as pdf:
+    with pymupdf.open(pdf_file) as pdf:
         flat = pdf[0].get_text()
     start = flat.find("City tier")
     print("\nCompare: the same table as plain text (row/column meaning is lost):\n", " ".join(flat[start:start + 160].split()))
 
     single_line()
     step("Extracting tables from the travel reimbursement policy PDF via custom extractor")
-    travel = extract_pdf(file)
+    travel = extract_pdf(pdf_file)
     md_table_attr_rows_with_col_header = [l for l in travel[0].text.split("\n") if l.startswith("|")]
     print("\n".join(md_table_attr_rows_with_col_header))
     return md_table_attr_rows_with_col_header
 
 
-def cleanup_pages_in_pdf(file: str = data_dir / "travel_reimbursement_policy.pdf"):
+def cleanup_pages_in_pdf(pdf_file: str = data_dir / "travel_reimbursement_policy.pdf"):
     event_banner("Cleaning")
-    travel = extract_pdf(file)
+    travel = extract_pdf(pdf_file)
     raw_text = travel[0].text
     cleaned_pages, report = clean_pages(travel)
     print("Removed repeated header/footer patterns:", report["removed_repeated_lines"])
@@ -177,6 +190,10 @@ def cleanup_pages_in_pdf(file: str = data_dir / "travel_reimbursement_policy.pdf
     print("  NFKC example:", repr("ﬂights ５ days"), "->", repr(normalize_unicode("ﬂights ５ days")))
     return cleaned_pages
 
+# "VLM OCR is always better."
+# Escalation to a vision-language model(VLM) is the expensive last step, used only when cheaper methods fail.
+# after OCR, check the output. If it is mostly non-words, very short, or the block looks like a table, send just that block to a vision-language model (VLM). This keeps VLM costs to the hard minority of pages.
+# Use VLMs where structure matters, and check licences: some parsers have commercial-use limits.
 def extract_image_text_from_pdf_by_vlm_ocr(pdf_file: str = data_dir / "warranty_terms_scanned.pdf"):
     event_banner("Extracting Image Text via VLM OCR")
     vlm = RawLLM(provider="groq")
@@ -193,9 +210,9 @@ def pdf_doc_extraction():
     banner("PDF Document Extraction Demo")
     extract_text_from_pdf_by_native_extractor(pdf_files = ["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"])
     extract_text_from_pdf_by_custom_extractor(pdf_files = ["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"])
-    extract_image_text_from_pdf_by_tesseract_ocr(pdf_files = ["travel_reimbursement_policy.pdf", "warranty_terms_scanned.pdf", "vendor_onboarding_mixed.pdf"])
-    extract_tables_from_pdf(file = data_dir / "travel_reimbursement_policy.pdf")
-    cleanup_pages_in_pdf(file = data_dir / "travel_reimbursement_policy.pdf")
+    extract_image_text_from_pdf_by_tesseract_ocr() # extract_image_text_from_pdf_by_tesseract_ocr(pdf_file = "warranty_terms_scanned.pdf")
+    extract_tables_from_pdf(pdf_file = data_dir / "travel_reimbursement_policy.pdf")
+    cleanup_pages_in_pdf(pdf_file = data_dir / "travel_reimbursement_policy.pdf")
     extract_image_text_from_pdf_by_vlm_ocr(pdf_file = data_dir / "warranty_terms_scanned.pdf")
 
 

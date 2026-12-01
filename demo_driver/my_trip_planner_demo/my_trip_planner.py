@@ -22,7 +22,7 @@ from gen_ai_core import Prompt, RawLLM
 from gen_ai_core.llm.langchain_llm import LangChainLLM
 from capability.demo_tools import compute_trip_cost
 from demo_driver.my_trip_planner_demo.sqlite_db_calls_demo import fetch_place_fast, fetch_place_fast_2
-
+from config import banner, event_banner, step, prettify_in_table_display, single_line
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +141,8 @@ TOOL_FN_MAP = {t["name"]: t["function"] for t in TOOLS}
 #   handle multi-step reasoning where the model's next tool call depends on
 #   a previous tool call's result.
 
-def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call() -> None:
+def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually() -> None:
+    event_banner("LLM with No In-Built Tool Calling Capability: Pass Manual Tool Calling Calculated Results for Single Pass No Loop Interaction")
     from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
@@ -168,37 +169,119 @@ def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call() -> None:
                                                                 ),
                                                                 ("human",  (
                                                                             "Group: {people} friends, {nights} nights at {stay_name}\n"
-                                                                            "Travel: {travel_mode}, ₹{travel_cost_per_person} per person\n\n"
+                                                                            "Place: {place}\n\n"
+
+                                                                            "Travel: {travel_mode}, ₹{travel_cost_per_person} per person\n"
+                                                                            # passing tools results after manual invocation and manual augmenting tool results
                                                                             "Tool results:\n"
                                                                             "  Rooms needed     : {rooms_needed}\n"
                                                                             "  Stay share       : ₹{stay_share}\n"
                                                                             "  Food and fun     : ₹{food_and_fun}\n"
+                                                                            "  Daily spend per person: ₹{daily_spend_per_person}\n"
                                                                             "  Total per person : ₹{total_per_person}"
                                                                             )
                                                                 ),
                                                             ]
                                                         )
-                                                ).invoke(
+                                                ).invoke( # actual data value payload passing to placeholders via .invoke()
                                                     {
+                                                        # dynamic var data fed into sys prompt
                                                         "name": "Goa Beach Trip",
                                                         "trip_type": "beach",
                                                         "best_months": "Oct–Feb",
+
+                                                        # dynamic var data fed into user prompt
+                                                        "place": "Goa",
                                                         "people": 5,
                                                         "nights": 3,
                                                         "stay_name": "Seaside Hostel",
                                                         "travel_mode": "train",
-                                                        "travel_cost_per_person": 1200,
+
+                                                        # manually supplying the tool calculation breakup result as well
                                                         "rooms_needed": 2,
                                                         "stay_share": 900,
                                                         "food_and_fun": 2000,
-                                                        "total_per_person": 4100,
+                                                        "daily_spend_per_person": 1500,
+                                                        "travel_cost_per_person": 1200,
+                                                        "total_per_person": 4100, # 1200 + 900/2 + 2000/2 + 1500
                                                     }
                                                 )
     print(f"[Chain][Trip Planner]\n{cost_breakdown_ans_response[:500]}")
 
     print("\n\n")
 
-def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call() -> None:
+def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence() -> None:
+    event_banner("LLM with No In-Built Tool Calling Capability: NO Manual Tool Calling For Calculation: Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Calculation")
+    from langchain_core.prompts import ChatPromptTemplate
+    test_cases = [
+        {"name": "Goa Beach Trip", "trip_type": "Beach", "best_months": "Oct–Feb",  "place": "Goa",    "people": 4, "nights": 3, "stay_name": "Seaside Hostel",       "travel_mode": "train", "room_price_per_night": 3000, "travel_cost_per_person": 2800, "daily_spend_per_person": 1500},
+        {"name": "Manali Trip",    "trip_type": "Hills", "best_months": "Mar-June", "place": "Manali", "people": 3, "nights": 4, "stay_name": "Old Manali Cafe Stay", "travel_mode": "train", "room_price_per_night": 2500, "travel_cost_per_person": 9000, "daily_spend_per_person": 1300},
+    ]
+    cost_breakdown_ans_response = LangChainLLM(
+        # provider="ollama", model="llama3.1:8b"
+                                            ).chain(
+                                                ChatPromptTemplate.from_messages(
+                                                    [
+                                                        ("system", Prompt(
+                                                                                role = "a trip planner for a group of friends",
+                                                                                context = (
+                                                                                    "Trip: {name} ({trip_type}), best months {best_months}."
+                                                                                    "Rules:\n"
+                                                                                    "   Rooms needed     = people / 2, rounded UP (one room fits 2 people)\n"
+                                                                                    "   Stay share       = rooms needed * room price per night * nights / people\n"
+                                                                                    "   Food and fun     = daily spend per person * nights\n"
+                                                                                    "   Cost per person  = travel cost + stay share + food and fun\n"
+                                                                                ),
+                                                                                task = (
+                                                                                    "Explain the cost breakdown in simple words.\n"
+                                                                                    "End your response with exactly: COST_PER_PERSON: ₹<number>"
+                                                                                ),
+                                                                                constraints=[
+                                                                                    "calculate the numbers following STRICTLY the given context rules",
+                                                                                    "Keep the explanation under 100 words.",
+                                                                                ],
+                                                                            ).get_base_system_prompt()
+                                                        ),
+                                                        ("human", (
+                                                                    "Group: {people} friends, {nights} nights at {stay_name}\n"
+                                                                    "Travel: {travel_mode}, ₹{travel_cost_per_person} per person\n"
+                                                                    "Place: {place}\n\n"
+
+                                                                    # instead of tool calculated manual results passing,
+                                                                    # passing the input figures for calculation
+                                                                    "Room price per night: ₹{room_price_per_night}\n"
+                                                                    "Travel cost per person (return): ₹{travel_cost_per_person}\n"
+                                                                    "Daily spend per person: ₹{daily_spend_per_person}"
+                                                                )
+                                                        ),
+                                                    ]
+                                                )
+                                            ).invoke( # actual data value payload passing to placeholders via .invoke()
+                                                {
+                                                    # dynamic var data fed into sys prompt
+                                                    "name": "Goa Beach Trip", # test_case[name]
+                                                    "trip_type": "beach", # test_case[trip_type]
+                                                    "best_months": "Oct–Feb", # test_case[best_months]
+
+                                                    # dynamic var data fed into user prompt
+                                                    "place": "Goa", # test_case[place]
+                                                    "people": 4, # test_case[people]
+                                                    "nights": 3, # test_case[nights]
+                                                    "stay_name": "Seaside Hostel", # test_case[stay_name]
+                                                    "travel_mode": "train", # test_case[travel_mode]
+
+                                                    # calculation input data to variables
+                                                    "room_price_per_night": 3000,   # test_case[travel_mode]
+                                                    "travel_cost_per_person": 2800, # test_case[travel_cost_per_person]
+                                                    "daily_spend_per_person": 1500  # test_case[daily_spend_per_person]
+                                                }
+                                            )
+    print(f"[Chain][Trip Planner]\n{cost_breakdown_ans_response[:500]}")
+
+    print("\n\n")
+
+def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation() -> None:
+    event_banner("LLM with No In-Built Tool Calling Capability: BOTH Manual Tool Calling For Partial Calculation + Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Remaining Calculation")
     from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
@@ -247,6 +330,7 @@ def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call() -> N
 
     print("\n\n")
 
+# single pass interaction using tools
 def demo_single_pass_limitation_using_langchain_llm() -> None:
     """Same single-pass limitation demo, driven entirely by LangChainLLM.
 
@@ -301,7 +385,7 @@ def demo_single_pass_limitation_using_langchain_llm() -> None:
     print("  tools available every round (see react_loop_langchain / demo_react_loop_langchain).")
     print("-" * 70 + "\n")
 
-
+# single pass interaction using tools
 def demo_single_pass_limitation_using_raw_llm() -> None:
     """Same single-pass limitation demo, but driven entirely by RawLLM.
 
@@ -1107,21 +1191,25 @@ def demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_se
     print(f"\n--- Go or Not Yet ---\n{trip_decision_result['text']}")
 
 
+# uv run --active python demo_driver/my_trip_planner_demo/my_trip_planner.py
 def main() -> None:
-    demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call()
-    demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call()
-    demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
-    
-    demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
-    demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
-    
-    demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
-    demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
-    
-    demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
-    demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
-    demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    banner("LLM with No In-Built Tool Calling Capability")
+    demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually()
+    demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence()
+    demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
+
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
+    #
+    # demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
+    # demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
+    #
+    # demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
+    #
+    # demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
+    # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
+    # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
 
 
 if __name__ == "__main__":

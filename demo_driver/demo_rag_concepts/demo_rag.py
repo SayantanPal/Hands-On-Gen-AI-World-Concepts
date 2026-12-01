@@ -2,6 +2,8 @@ from rag.rag_core import embedder
 from gen_ai_core import Prompt, RawLLM
 from config import data_dir, banner, event_banner
 
+embedding_model = embedder.get_embedder_model()
+
 def index_src_documents_from_kb(files: list[str] = [data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"]):
     event_banner("Index Source Document")
     chunks = []
@@ -10,18 +12,16 @@ def index_src_documents_from_kb(files: list[str] = [data_dir / "refund_policy_20
         # naive chunking: one chunk per paragraph (blank-line separated)
         chunks += [p.strip() for p in text.split("\n\n") if len(p.strip()) > 40]
 
-    embedder = embedder.get_embedder_model()
-    embedding_vectors = embedder.embed_documents(chunks)           # shape: (number_of_chunks, dimensions)
-    print(f"Indexed {len(chunks)} chunks with {embedder.name} -> matrix {embedding_vectors.shape}")
-    return embedding_vectors, chunks
+    src_doc_embedding_vectors = embedding_model.embed_documents(chunks)           # shape: (number_of_chunks, dimensions)
+    print(f"Indexed {len(chunks)} chunks with {embedding_model.name} -> matrix {src_doc_embedding_vectors.shape}")
+    return src_doc_embedding_vectors, chunks
 
 
-def retrieve_doc_chunks_for_query(query: str, embedding_vectors, chunks, top_k:int = 3):
+def retrieve_doc_chunks_for_query(query: str, src_doc_embedding_vectors, chunks, top_k:int = 3):
     event_banner("Retrieve Document Chunks")
     import numpy as np
-    embedder = embedder.get_embedder_model()
-    query_embedding_vector = embedder.embed_query(query) # same model as the documents!
-    scores = embedding_vectors @ query_embedding_vector            # cosine similarity (vectors have length 1)
+    query_embedding_vector = embedding_model.embed_query(query) # same model as the documents!
+    scores = src_doc_embedding_vectors @ query_embedding_vector  # cosine similarity (vectors have length 1)
     top_k_retrievals = np.argsort(-scores)[:top_k]
     print(f"Query vector for '{query}': {query_embedding_vector[:5]}... (length {len(query_embedding_vector)})")
     print(f"Top {top_k} matching chunks: {top_k_retrievals}")
@@ -58,10 +58,10 @@ def generate_llm_ans_response_from_augmented_prompt(llm: RawLLM, augmented_syste
 
 def retrieve_augment_generate():
     banner("RAG Demo")
-    embedding_vectors, chunks = index_src_documents_from_kb(files=[data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"])
+    src_doc_embedding_vectors, chunks = index_src_documents_from_kb(files=[data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"])
     import sys
     question_query = sys.argv[1] if len(sys.argv) > 1 else "How many days do I have to return a mobile phone?"
-    top_k_chunks = retrieve_doc_chunks_for_query(question_query, embedding_vectors, chunks)
+    top_k_chunks = retrieve_doc_chunks_for_query(question_query, src_doc_embedding_vectors, chunks)
     augmented_prompt = get_augmented_prompt_from_retrieved_chunks(question_query, top_k_chunks)
     generate_llm_ans_response_from_augmented_prompt(RawLLM(), augmented_prompt)
 

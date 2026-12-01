@@ -104,6 +104,12 @@ class Settings:
     local_transformers_model: str = field(default_factory=lambda: _env("LOCAL_TRANSFORMER_MODEL", DEFAULT_LOCAL_TRANSFORMERS_MODEL))
     vision_language_model: str = field(default_factory=lambda: _env("VISION_LANGUAGE_MODEL", DEFAULT_VISION_LANGUAGE_MODEL))
 
+    # ---- folders ----------------------------------------------------------
+    data_dir: Path = data_dir
+    processed_dir: Path = processed_dir
+    log_dir: Path = log_dir
+    reports_dir: Path = reports_dir
+
     def __post_init__(self) -> None:
         # IF default LLM model is explicitly not provided, detect it from llm provider vendor
         if not self.default_llm and self.llm_provider in DEFAULT_MODELS:

@@ -15,6 +15,11 @@ ROUTING idea from the course:
 
 OCR uses Tesseract (free, local). If Tesseract is not installed we print a warning and
 skip OCR, so the rest of the pipeline still runs.
+
+Many practitioners say extraction and cleaning are a large share of the work in a real RAG project, much like data cleaning in classic machine learning.
+Garbage text means garbage chunks, garbage embeddings and garbage answers.
+Extraction quality caps the quality of everything after it
+And the failure is silent: a scanned PDF simply contributes nothing, and nobody notices until a user asks about it.
 """
 from __future__ import annotations
 
@@ -39,8 +44,8 @@ _TESSERACT_WARNED = False
 def tesseract_available() -> bool:
     return shutil.which("tesseract") is not None
 
-
-def ocr_image_bytes(png_bytes: bytes, psm: int = 3, lang: str = "eng") -> str:
+# Tesseract was created at HP (1985–1994), open-sourced in 2005, developed by Google from 2006 to 2017, and is now maintained by the open-source community (version 5.x).
+def _ocr_image_bytes(png_bytes: bytes, psm: int = 3, lang: str = "eng") -> str:
     """Run Tesseract on a PNG image. Returns '' if Tesseract is missing."""
     global _TESSERACT_WARNED
     if not tesseract_available():
@@ -63,7 +68,7 @@ def _ocr_page_region(page, rect=None, dpi: int = 200, psm: int = 3) -> str:
     import pymupdf
 
     pix = page.get_pixmap(dpi=dpi, clip=rect, colorspace=pymupdf.csGRAY)
-    return ocr_image_bytes(pix.tobytes("png"), psm=psm)
+    return _ocr_image_bytes(pix.tobytes("png"), psm=psm)
 
 
 def _require_file(path: Path) -> None:
@@ -73,7 +78,7 @@ def _require_file(path: Path) -> None:
 
 # ----------------------------------------------------------------------------- PDF
 
-
+# Layout-Aware PDF Extraction
 def _text_blocks_with_headings(page, skip_rects) -> list[tuple[float, str]]:
     """Read text blocks with their font sizes. A short block whose font is clearly bigger
     than the body text is a heading, so we mark it with Markdown '#'.
@@ -100,6 +105,7 @@ def _text_blocks_with_headings(page, skip_rects) -> list[tuple[float, str]]:
             continue
         biggest = max(s["size"] for l in b["lines"] for s in l["spans"])
         if biggest >= body * 1.15 and len(text) < 80 and "\n" not in text:
+            # A short line in a clearly bigger font is a heading; we mark it with #
             level = "#" if biggest >= body * 1.45 else "##"
             text = f"{level} {text}"
         out.append((b["bbox"][1], text))
@@ -133,13 +139,18 @@ def extract_pdf(path: Path, ocr: bool = True, min_chars: int = 50, min_image_sha
                 continue
 
             # ---- Route 2: a digital page -> tables + text blocks (+ OCR only for big images)
+            # PyMuPDF's find_tables() detects ruled tables
             tables = page.find_tables().tables
             table_rects = [pymupdf.Rect(t.bbox) for t in tables]
 
             parts: list[tuple[float, str]] = []  # (y position on page, text) so we keep reading order
             for t in tables:
+                # Flattened tables lose which number belongs to which column; the LLM then guesses.
+                # to_markdown() keeps rows and columns because LLMs read Markdown tables well.
+                # convert tables to Markdown instead of plain text so that each value stays attached to its row and column header
                 parts.append((t.bbox[1], t.to_markdown().strip()))
 
+            # Layout-aware PDF extraction
             for y0, block_text in _text_blocks_with_headings(page, table_rects):
                 parts.append((y0, block_text))
 
@@ -283,7 +294,7 @@ def extract_csv(path: Path, title: str | None = None) -> list[Page]:
 
 # ----------------------------------------------------------------------------- dispatcher
 
-# extracts document by auto-detecing doc extension type and dispatching to the appropriate extractor function
+# File Extractor Dispatcher extracts document by auto-detecing doc extension type and dispatching to the appropriate extractor function
 def extract_file(path: Path, ocr: bool = True, title: str | None = None) -> list[Page]:
     _require_file(path)
     suffix = path.suffix.lower()

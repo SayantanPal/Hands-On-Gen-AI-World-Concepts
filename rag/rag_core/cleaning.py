@@ -13,7 +13,7 @@ from collections import Counter
 
 from .documents import Page
 
-
+# Cleaning is language-specific: Unicode normalisation (NFC/NFKC) matters a lot for Indic scripts and Arabic, where the same word can be stored in different code-point sequences
 def normalize_unicode(text: str) -> str:
     """NFKC normalisation turns look-alike characters into their plain form.
 
