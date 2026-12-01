@@ -10,16 +10,22 @@ vector_db_collection = client.create_collection("demo_trip_tips", metadata={"hns
 
 # Sample Doc Knowledge Base for trip advisor
 TRIP_TRAVEL_DOC_KB = [
-    {"id": "trip-cost",  "text": "Trip cost per person = travel + stay share + daily spend x nights.",                              "meta": {"topic": "money"}},
-    {"id": "rooms",      "text": "One room fits 2 people, so rooms needed = people / 2, rounded up. Stay share = rooms x room price x nights / people.", "meta": {"topic": "money"}},
-    {"id": "beach",      "text": "Beach trips (Goa, Gokarna, Pondicherry): best November-February. In the monsoon many beach shacks and water sports close.", "meta": {"topic": "trip_type"}},
-    {"id": "hills",      "text": "Hill trips (Coorg, Ooty, Manali): best March-June and October. Avoid July-August: heavy rain and landslides block hill roads.", "meta": {"topic": "trip_type"}},
-    {"id": "heritage",   "text": "Heritage trips (Hampi, Jaipur): old temples, forts and palaces. Best October-March; April-May afternoons cross 40°C, explore early in the morning.", "meta": {"topic": "trip_type"}},
-    {"id": "adventure",  "text": "Adventure trips (Rishikesh, Dandeli): river rafting runs October-June and closes in the monsoon.", "meta": {"topic": "trip_type"}},
-    {"id": "book-early", "text": "Book trains and flights 30-60 days early; prices often double in the last week.",                  "meta": {"topic": "travel_tip"}},
-    {"id": "weekdays",   "text": "Weekday stays are often 20-30% cheaper than weekends.",                                            "meta": {"topic": "travel_tip"}},
-    {"id": "buffer",     "text": "Keep a 10% buffer on top of the total for surprises like a cab surge or a missed bus.",            "meta": {"topic": "travel_tip"}},
-    {"id": "pack",       "text": "Mountain weather changes fast: carry a rain jacket and warm layers even in summer.",               "meta": {"topic": "travel_tip"}},
+    {"id": "trip-cost",     "text": "Trip cost per person = travel + stay share + daily spend x nights.",                                                                                       "meta": {"topic": "money"}},
+    {"id": "rooms",         "text": "One room fits 2 people, so rooms needed = people / 2, rounded up. Stay share = rooms x room price x nights / people.",                                     "meta": {"topic": "money"}},
+    {"id": "beach",         "text": "Beach trips (Goa, Gokarna, Pondicherry): best November-February. In the monsoon many beach shacks and water sports close.",                                "meta": {"topic": "trip_type"}},
+    {"id": "hills",         "text": "Hill trips (Coorg, Ooty, Manali): best March-June and October. Avoid July-August: heavy rain and landslides block hill roads.",                            "meta": {"topic": "trip_type"}},
+    {"id": "heritage",      "text": "Heritage trips (Hampi, Jaipur): old temples, forts and palaces. Best October-March; April-May afternoons cross 40°C, explore early in the morning.",       "meta": {"topic": "trip_type"}},
+    {"id": "adventure",     "text": "Adventure trips (Rishikesh, Dandeli): river rafting runs October-June and closes in the monsoon.",                                                         "meta": {"topic": "trip_type"}},
+    {"id": "book-early",    "text": "Book trains and flights 30-60 days early; prices often double in the last week.",                                                                          "meta": {"topic": "travel_tip"}},
+    {"id": "weekdays",      "text": "Weekday stays are often 20-30% cheaper than weekends.",                                                                                                    "meta": {"topic": "travel_tip"}},
+    {"id": "buffer",        "text": "Keep a 10% buffer on top of the total for surprises like a cab surge or a missed bus.",                                                                    "meta": {"topic": "travel_tip"}},
+    {"id": "pack",          "text": "Mountain weather changes fast: carry a rain jacket and warm layers even in summer.",                                                                       "meta": {"topic": "travel_tip"}},
+    {"id": "splitting",     "text":  "Split shared costs (stay, cabs, fuel) equally. Personal shopping is never split.",                                                                        "meta": {"topic": "money"}},
+    {"id": "weekdays",      "text":  "Weekday stays are often 20-30% cheaper than weekends.",                                                                                                   "meta": {"topic": "travel_tip"}},
+    {"id": "long-weekend",  "text": "Long weekends and New Year push Goa prices up sharply; book early or pick Gokarna instead.",                                                               "meta": {"topic": "travel_tip"}},
+    {"id": "overnight",     "text": "Overnight buses and trains save the cost of one night's stay.",                                                                                            "meta": {"topic": "travel_tip"}},
+    {"id": "big-group",     "text":  "Groups bigger than 6: a villa or homestay is usually cheaper than many hotel rooms.",                                                                     "meta": {"topic": "travel_tip"}},
+
 ]
 
 

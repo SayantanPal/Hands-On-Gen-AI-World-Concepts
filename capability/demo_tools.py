@@ -10,6 +10,10 @@ import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+# ----------------------------------------
+# TOOLS = [db_lookup, list_destinations, compute_trip_cost, ..]
+# TOOL_MAP = {t.name: t for t in TOOLS}
+# ----------------------------------------
 @tool # mandatory decorator: Registers the function as a tool the agent can offer to the model.
 def current_time(timezone: str = "Asia/Kolkata") -> str: # timezone: str = "Asia/Kolkata" Becomes the input schema: one text argument, optional, with a default.
     # a clear docstring (so the model knows *when* to use it)(with an `Args:` section) becomes the description. 
