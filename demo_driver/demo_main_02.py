@@ -247,7 +247,7 @@ def demo() -> None:
     print("\n\n")
 
     
-# Run with:  uv run --active python demo_driver/demo_main.py
+# Run with:  uv run --active python demo_driver/demo_main_02.py
 if __name__ == "__main__":
     check_setup()
     demo()

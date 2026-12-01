@@ -21,6 +21,7 @@ import hashlib
 import re
 
 import numpy as np
+from langchain_huggingface import HuggingFaceEmbeddings
 
 # Some models are trained with special prefixes for queries vs documents.
 # Using the wrong (or no) prefix silently lowers retrieval quality.
@@ -121,6 +122,29 @@ class WordLlamaEmbedder(Embedder):
         return normalize(self.model.embed(texts))
 
 
+class HuggingFaceEmbedder(Embedder):
+    """Wrapper around LangChain's HuggingFaceEmbeddings so it exposes the same
+    .name / .dim / .embed_documents / .embed_query interface as the other backends."""
+
+    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
+        self._hf = HuggingFaceEmbeddings(
+            model_name=model_name,
+            model_kwargs={"device": "cpu"},
+            encode_kwargs={"normalize_embeddings": True},
+        )
+        self.name = model_name
+        # probe a single empty string to discover the actual embedding dimension
+        self.dim = len(self._hf.embed_query("probe"))
+
+    def embed_documents(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        return normalize(np.array(self._hf.embed_documents(texts), dtype=np.float32))
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return normalize(np.array([self._hf.embed_query(text)], dtype=np.float32))[0]
+
+
 class HashingEmbedder(Embedder):
     """A toy 'embedding' with NO model: words and 3-letter pieces are hashed into buckets.
 
@@ -163,7 +187,11 @@ def get_embedder_model(kind: str | None = None, model_name: str | None = None) -
         return WordLlamaEmbedder()
     if kind == "hashing":
         return HashingEmbedder()
-    raise ValueError(f"Unknown EMBEDDER={kind!r}. Use fastembed, openai, wordllama or hashing.")
+    if kind == "huggingface":
+        # HuggingFaceEmbedder wraps LangChain's HuggingFaceEmbeddings so it exposes
+        # the same .name / .dim interface expected by the rest of the RAG pipeline.
+        return HuggingFaceEmbedder(model_name or "sentence-transformers/all-MiniLM-L6-v2")
+    raise ValueError(f"Unknown EMBEDDER={kind!r}. Use fastembed, openai, wordllama, hashing or huggingface embedder.")
 
 
 def fingerprint(embedder: Embedder) -> str:

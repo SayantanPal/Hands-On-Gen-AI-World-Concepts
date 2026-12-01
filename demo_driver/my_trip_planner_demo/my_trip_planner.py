@@ -23,7 +23,8 @@ from gen_ai_core.llm.langchain_llm import LangChainLLM
 from capability.demo_tools import compute_trip_cost
 from demo_driver.my_trip_planner_demo.sqlite_db_calls_demo import fetch_place_fast, fetch_place_fast_2
 from config import banner, event_banner, step, prettify_in_table_display, single_line
-
+import json
+import time
 
 # ---------------------------------------------------------------------------
 # Tool functions (plain Python — no @tool decorator needed for RawLLM)
@@ -45,8 +46,7 @@ def lookup_place(place: str) -> dict:
         return {"error": f"{place} not found. Available: {', '.join(DESTINATIONS)}"}
     return {"place": place.title(), **record}
 
-import json
-import time
+
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +142,7 @@ TOOL_FN_MAP = {t["name"]: t["function"] for t in TOOLS}
 #   a previous tool call's result.
 
 def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually() -> None:
-    event_banner("LLM with No In-Built Tool Calling Capability: Pass Manual Tool Calling Calculated Results for Single Pass No Loop Interaction")
+    event_banner("TRIP EXPENSE COST EXPLAINER::=== LLM with No In-Built Tool Calling Capability: Pass Manual Tool Calling Calculated Results for Single Pass No Loop Interaction")
     from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
@@ -211,7 +211,7 @@ def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool
     print("\n\n")
 
 def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence() -> None:
-    event_banner("LLM with No In-Built Tool Calling Capability: NO Manual Tool Calling For Calculation: Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Calculation")
+    event_banner("TRIP EXPENSE COST EXPLAINER::=== LLM with No In-Built Tool Calling Capability: NO Manual Tool Calling For Calculation: Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Calculation")
     from langchain_core.prompts import ChatPromptTemplate
     test_cases = [
         {"name": "Goa Beach Trip", "trip_type": "Beach", "best_months": "Oct–Feb",  "place": "Goa",    "people": 4, "nights": 3, "stay_name": "Seaside Hostel",       "travel_mode": "train", "room_price_per_night": 3000, "travel_cost_per_person": 2800, "daily_spend_per_person": 1500},
@@ -281,7 +281,7 @@ def demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_de
     print("\n\n")
 
 def demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation() -> None:
-    event_banner("LLM with No In-Built Tool Calling Capability: BOTH Manual Tool Calling For Partial Calculation + Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Remaining Calculation")
+    event_banner("TRIP BUDGET ADJUSTMENT DECISION MAKER::=== LLM with No In-Built Tool Calling Capability: BOTH Manual Tool Calling For Partial Calculation + Use Non-Deterministic LLM Decision Making Intelligence & Judgement for Remaining Calculation")
     from langchain_core.prompts import ChatPromptTemplate
     # NOTE: .chain() returns a LangChain pipe (RunnableSequence) → only .invoke() works, NOT .invoke_with_tools().
     # To call tools, skip .chain() and use lc.invoke_with_tools(prompt, variables) directly.
@@ -1198,18 +1198,18 @@ def main() -> None:
     demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence()
     demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
 
-    # demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
-    #
-    # demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
-    # demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
-    #
-    # demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
-    # demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
-    #
-    # demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
-    # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
-    # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
+
+    demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
+    demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
+
+    demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
+    demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
+
+    demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
+    demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
+    demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
 
 
 if __name__ == "__main__":
