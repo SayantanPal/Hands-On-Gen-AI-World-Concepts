@@ -836,7 +836,128 @@ def demo_react_loop_langchain() -> None:
     print("  The tool functions and dispatch (_execute_tool) are shared.")
     print("-" * 70 + "\n")
 
+"""
+====================================================
+  LLM with No In-Built Tool Calling Capability
+====================================================
 
+======================================================================
+  DEMO: ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+======================================================================
+
+Q: Compare Coorg vs Manali for 6 friends, 4 nights. Which is cheaper per person?
+Langchain Wrapper SDK: provider=groq  model=openai/gpt-oss-120b
+    [LC ReAct round 1] fetch_place({'place': 'COORG'}) → {"place_id": "COORG", "name": "Coorg", "trip_type": "Hills", "state": "Karnataka", "best_months": "Oct\u2013Jun", "stay_...
+    [LC ReAct round 2] fetch_place({'place': 'MANALI'}) → {"place_id": "MANALI", "name": "Manali", "trip_type": "Hills", "state": "Himachal Pradesh", "best_months": "Mar\u2013Jun...
+    [LC ReAct round 3] compute_trip_cost({'daily_spend_per_person': 1100, 'nights': 4, 'people': 6, 'room_price_per_night': 2800, 'travel_cost_per_person': 1000}) → {"rooms_needed_per_person": 3, "stay_share_per_person": 5600.0, "food_and_fun_per_person": 4400.0, "total_per_person": 1...
+    [LC ReAct round 4] compute_trip_cost({'daily_spend_per_person': 1300, 'nights': 4, 'people': 6, 'room_price_per_night': 2500, 'travel_cost_per_person': 9000}) → {"rooms_needed_per_person": 3, "stay_share_per_person": 5000.0, "food_and_fun_per_person": 5200.0, "total_per_person": 1...
+
+A: **Cost comparison for 6 friends – 4‑night trip**
+
+| Destination | Travel cost / person | Room price / night | Rooms needed (2 people/room) | Stay‑share / person | Food & fun ( daily spend × nights ) / person | **Total / person** |
+|-------------|---------------------|--------------------|------------------------------|--------------------|--------------------------------------------|-------------------|
+| **Coorg**   | ₹1,000              | ₹2,800             | 3 rooms (6 ÷ 2)              | ₹5,600             | ₹1,100 × 4 = ₹4,400                         | **₹11,000** |
+| **Manali**  | ₹9,000              | ₹2,500             | 3 rooms (6 ÷ 2)              | ₹5,000             | ₹1,300 × 4 = ₹5,200                         | **₹19,200** |
+
+### Which is cheaper?
+- **Coorg** costs **₹8,200 less per person** than Manali (₹11,000 vs ₹19,200).  
+- That’s a **≈ 43 %** saving per traveler.
+
+### Why the difference?
+1. **Travel** – Bus to Coorg is only ₹1,000 per person, while getting to Manali (flight + bus) is ₹9,000.
+2. **Daily spend** – Coorg’s average daily spend (₹1,100) is lower than Manali’s (₹1,300).
+3. **Accommodation** – Although Coorg’s cottage is a little pricier per night (₹2,800 vs ₹2,500), the stay‑share per person ends up only ₹600 higher, which is far outweighed by the travel‑cost gap.
+
+### Bottom line
+For a group of six friends staying four nights, **Coorg is the clear budget‑friendlier option**, costing roughly **₹11,000 per person** compared with **₹19,200 per person** for Manali. If cost is the primary factor, go with Coorg. If you’re willing to spend more for the mountain‑scenery and cooler climate of Himachal, Manali remains an attractive (but pricier) alternative.
+   Tools used: ['fetch_place', 'fetch_place', 'compute_trip_cost', 'compute_trip_cost']
+   ReAct iterations: 5
+   Total latency: 4679 ms
+
+Q: We are 4 friends going to Goa for 3 nights. How much will the stay cost each of us?
+Langchain Wrapper SDK: provider=groq  model=openai/gpt-oss-120b
+    [LC ReAct round 1] fetch_place({'place': 'Goa'}) → {"place_id": "GOA", "name": "Goa", "trip_type": "Beach", "state": "Goa", "best_months": "Nov\u2013Feb", "stay_name": "Se...
+
+A: Here’s the breakdown for the accommodation only:
+
+| Item | Details |
+|------|---------|
+| **Number of friends** | 4 |
+| **Rooms needed** | 2 rooms (each room fits 2 people) |
+| **Room price per night** | ₹ 3,000 |
+| **Nights** | 3 |
+| **Total accommodation cost** | 2 rooms × ₹ 3,000 × 3 nights = **₹ 18,000** |
+| **Cost per person** | ₹ 18,000 ÷ 4 people = **₹ 4,500** |
+
+So each of you will pay **₹ 4,500** for the stay in Goa. (Travel, food and other expenses would be extra.)
+   Tools used: ['fetch_place']
+   ReAct iterations: 2
+   Total latency: 1974 ms
+
+Q: Can 3 friends do Manali for 4 nights with ₹20,000 each? Show the total per person.
+Langchain Wrapper SDK: provider=groq  model=openai/gpt-oss-120b
+    [LC ReAct round 1] fetch_place({'place': 'Manali'}) → {"place_id": "MANALI", "name": "Manali", "trip_type": "Hills", "state": "Himachal Pradesh", "best_months": "Mar\u2013Jun...
+    [LC ReAct round 2] compute_trip_cost({'budget_per_person': 20000, 'daily_spend_per_person': 1300, 'nights': 4, 'people': 3, 'room_price_per_night': 2500, 'travel_cost_per_person': 9000}) → {"rooms_needed_per_person": 2, "stay_share_per_person": 6666.67, "food_and_fun_per_person": 5200.0, "total_per_person": ...
+
+A: **Trip Summary – Manali (4 nights, 3 friends)**  
+
+| Item | Cost (₹) |
+|------|----------|
+| **Travel (flight + bus)** | 9,000 per person |
+| **Accommodation** (2‑person rooms, ₹2,500 per night) | 6,666.67 per person* |
+| **Food + Activities** (₹1,300 per day × 4 days) | 5,200 per person |
+| **Total per person** | **20,866.67** |
+
+\*With 3 people you need **2 rooms** (each room holds 2 guests).  
+Room cost = 2 rooms × ₹2,500 × 4 nights = ₹20,000 → split among 3 friends = **₹6,666.67** each.
+
+---
+
+### Budget Check
+- **Budget per person:** ₹20,000  
+- **Total required per person:** ₹20,866.67  
+- **Result:** **Over budget by ₹866.67** per friend.
+
+---
+
+## What can be tweaked?
+
+| Option | How it helps | Approx. saving |
+|--------|--------------|----------------|
+| **Cheaper travel** (e.g., train + bus) | Reduce travel cost by ~₹2,000‑₹3,000 | ₹2,000‑₹3,000 |
+| **Lower‑cost stay** (budget guesthouse @ ₹1,800/night) | Cut accommodation share | ₹1,600 |
+| **Shorten stay** (3 nights) | Fewer nights for both stay & daily spend | ₹1,300‑₹2,600 |
+| **Reduce daily spend** (₹1,000/day) | Trim food & fun budget | ₹1,200 |
+
+Even a modest adjustment—like switching to a ₹1,800‑per‑night guesthouse—brings the per‑person total down to roughly **₹19,200**, comfortably under the ₹20,000 limit.
+
+Let me know which option (or combination) you’d like to explore, and I can recalculate the exact figures!
+   Tools used: ['fetch_place', 'compute_trip_cost']
+   ReAct iterations: 3
+   Total latency: 2440 ms
+
+Q: Calculate the trip cost per person: travel ₹1,200, stay share ₹2,400, daily spend ₹900 for 2 nights.
+Langchain Wrapper SDK: provider=groq  model=openai/gpt-oss-120b
+
+A: **Trip cost per person**
+
+| Item | Cost (₹) |
+|------|----------|
+| Travel | 1,200 |
+| Stay (share) | 2,400 |
+| Daily spend (₹ 900 × 2 days) | 1,800 |
+| **Total per person** | **5,400** |
+
+So each friend would need to budget **₹ 5,400** for the 2‑night trip.
+   Tools used: []
+   ReAct iterations: 1
+   Total latency: 7075 ms
+
+----------------------------------------------------------------------
+  Same multi-round result as demo_react_loop_langchain, but the loop is
+  reused from LangChainLLM — no manual bind_tools, no hand-rolled loop.
+----------------------------------------------------------------------
+"""
 def demo_react_loop_langchain_v2() -> None:
     """Same as demo_react_loop_langchain, but the loop lives INSIDE LangChainLLM.
 
@@ -849,20 +970,27 @@ def demo_react_loop_langchain_v2() -> None:
     print("  DEMO: ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop")
     print("=" * 70)
 
-    lc = LangChainLLM(tools=TOOLS)           # constructor binds tools + builds the execute-map
+    # lc = LangChainLLM(tools=TOOLS)           # constructor binds tools + builds the execute-map
     prompt_role = "a helpful trip cost planner for a group of friends"
-    q3 = "Compare Coorg vs Manali for 6 friends, 4 nights. Which is cheaper per person?"
-    print(f"\nQ: {q3}")
 
-    result = lc.invoke_with_multiple_tools_in_agentic_react_loop(
-        Prompt(role=prompt_role, user_query=q3),
-        max_iterations=5,
-    )
+    questions = [
+        "Compare Coorg vs Manali for 6 friends, 4 nights. Which is cheaper per person?",
+        "We are 4 friends going to Goa for 3 nights. How much will the stay cost each of us?",
+        "Can 3 friends do Manali for 4 nights with ₹20,000 each? Show the total per person.",
+        "Calculate the trip cost per person: travel ₹1,200, stay share ₹2,400, daily spend ₹900 for 2 nights.",
+    ]
 
-    print(f"\nA: {result['text']}")
-    print(f"   Tools used: {[tc['name'] for tc in result['tool_calls']]}")
-    print(f"   ReAct iterations: {result['iterations']}")
-    print(f"   Total latency: {result['latency_ms']:.0f} ms")
+    for q in questions:
+        print(f"\nQ: {q}")
+        result = LangChainLLM(tools=TOOLS).invoke_with_multiple_tools_in_agentic_react_loop(
+                                                                                                Prompt(role=prompt_role, user_query=q),
+                                                                                                max_iterations=5,
+                                                                                            )
+        print(f"\nA: {result['text']}")
+        print(f"   Tools used: {[tc['name'] for tc in result['tool_calls']]}")
+        print(f"   ReAct iterations: {result['iterations']}")
+        print(f"   Total latency: {result['latency_ms']:.0f} ms")
+
 
     print("\n" + "-" * 70)
     print("  Same multi-round result as demo_react_loop_langchain, but the loop is")
@@ -1250,19 +1378,18 @@ def main() -> None:
     demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
     demo_my_trip_advising_based_on_grounded_external_knowledge_base_instead_of_own_knowledge()
 
-    # demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
-    #
-    # demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
-    # demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
-    #
-    # demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
-    # demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
-    #
-    # demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
-    # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
-    # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
 
+    demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
+    demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
+
+    demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
+    demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
+
+    demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
+    demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
+    demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
 
 if __name__ == "__main__":
     main()

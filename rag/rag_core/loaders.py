@@ -396,6 +396,7 @@ def load_corpus(data_dir: Path | None = None, cache_dir: Path | None = None, ocr
             # if the cached stamp matches the current stamp to infer that the file is exact same version (i.e, with same content) as last time
             if cached.get("stamp") == stamp:
                 # then simply load the document from cache instead of re-extracting
+                # pages = [Page(**p) for p in cached["pages"]]
                 docs.append(Document(cached["doc_id"], cached["text"], cached["metadata"], [Page(**p) for p in cached["pages"]]))
                 continue
 
@@ -413,7 +414,7 @@ def load_corpus(data_dir: Path | None = None, cache_dir: Path | None = None, ocr
                                                 "doc_id": doc.doc_id, # doc id resembles the name of doc file (including extension)
                                                 "text": doc.text,
                                                 "metadata": doc.metadata,
-                                                "pages": [p.dict() for p in doc.pages]
+                                                "pages": [p.dict() for p in doc.pages] # [p.__dict__ for p in doc.pages]
                                             }, 
                                             ensure_ascii=False, indent=1
                                         ), 

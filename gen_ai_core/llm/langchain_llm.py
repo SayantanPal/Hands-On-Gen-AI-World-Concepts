@@ -172,6 +172,7 @@ class LangChainLLM:
             # Execute each requested tool, feed results back, loop again.
             for tc in response.tool_calls:
                 result = self._exec_tool(tc["name"], tc["args"])
+                print(f"    [LC ReAct round {iteration}] {tc['name']}({tc['args']}) → {result[:120]}...") # print(f"  [tool] {tc['name']}({tc['args']}) → {result}")
                 tool_calls_log.append({"name": tc["name"], "args": tc["args"], "result": result})
                 messages.append(ToolMessage(content=result, tool_call_id=tc["id"]))
 
