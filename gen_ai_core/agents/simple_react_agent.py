@@ -89,7 +89,7 @@ class ReActAgent:
         result = self.llm.invoke_with_multiple_tools_in_agentic_react_loop(messages, max_iterations=self.max_steps)
         return result["text"]
 
-    # ── RawLLM multi-round ReAct loop — raw SDK counterpart to run_agent ──────────────────
+    # ── RawLLM demo multi-round ReAct loop — raw SDK counterpart to run_agent USING RCTFC SYS PROMPT + DB TOOLS + CALC. TOOLS + BASIC RAG ──────────────────
     # run_agent          → LangChainLLM + TOOLS_ANNOTATED  (LangChain ReAct loop via invoke_raw)
     # run_trip_buddy_agent → RawLLM + TOOLS               (raw SDK ReAct loop via invoke_with_multiple_tools_in_agentic_react_loop)
     #
@@ -145,3 +145,57 @@ class ReActAgent:
             max_iterations=self.max_steps,  # honours the constructor's max_steps cap
         )
         return result["text"]
+
+    # ── LangChainLLM demo counterpart to run_trip_buddy_agent ───────────────────────────────────
+    # run_trip_buddy_agent   → RawLLM   + TOOLS            + Prompt passed to invoke_with_multiple_tools_in_agentic_react_loop
+    # run_trip_buddy_agent_2 → LangChainLLM + TOOLS_ANNOTATED + same Prompt, rendered to system_prompt string, delegates to run_agent_2
+    #
+    # Same role/task/RAG context — different engine. run_agent_2 accepts (user_question, system_prompt)
+    # so Prompt.get_base_system_prompt() renders role+task+rag_context into the system string,
+    # and user_question_query is passed as the user turn.
+    def run_trip_buddy_agent_2(self, user_question_query: str) -> str:
+        """LangChainLLM counterpart to run_trip_buddy_agent — same Trip Buddy prompt, different engine.
+
+        Builds the identical Prompt (role, task, RAG context) as run_trip_buddy_agent,
+        renders it via get_base_system_prompt(), then delegates to run_agent_2 which
+        uses LangChainLLM + TOOLS_ANNOTATED. Compare output with run_trip_buddy_agent
+        to see that both engines produce the same result — only the SDK plumbing differs.
+        """
+        from gen_ai_core.prompts.prompt import Prompt
+        from demo_driver.demo_rag_concepts.demo_rag import (
+            index_sample_trip_knowledge_base_src_doc_into_vector_db,
+            top_k_retrieve_trip_chunk_from_vector_db,
+        )
+        # RAG retrieval — identical to run_trip_buddy_agent
+        index_sample_trip_knowledge_base_src_doc_into_vector_db()
+        retrieved_context = "\n\n".join(
+            f"[S{r}] {chunk}"
+            for r, chunk in enumerate(
+                top_k_retrieve_trip_chunk_from_vector_db(user_question_query, where={"topic": "money"}),
+                start=1,
+            )
+        )
+
+        # Build the same Prompt as run_trip_buddy_agent, then render it into the two
+        # string arguments that run_agent_2 expects: system_prompt + user_question.
+        # get_base_system_prompt() folds role + task + rag_context into one system string.
+        prompt = Prompt(
+            role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+            task=(
+                "When the user asks about a trip:\n"
+                "1. Use fetch_place to fetch the place's prices.\n"
+                "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+                "If the number of friends or nights is missing, ask for it before calculating.\n"
+                "When the user asks to list places, call list_destinations."
+            ),
+            rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+            user_query=user_question_query,
+        )
+        # Delegate to run_agent_2 — LangChainLLM + TOOLS_ANNOTATED multi-round loop.
+        # get_base_system_prompt() folds role + task + rag_context into the system string
+        # that run_agent_2 wraps in a SystemMessage internally.
+        return self.run_agent_2(
+            user_question=prompt.user_query,
+            system_prompt=prompt.get_base_system_prompt(),
+        )
