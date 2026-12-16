@@ -10,11 +10,13 @@ import gradio as gr
 # source of truth; self.raw_tools is derived from it via llm.get_tools().
 from gen_ai_core.agents.simple_react_agent import ReActAgent
 from gen_ai_core.llm.raw_llm import RawLLM
+from gen_ai_core.llm.langchain_llm import LangChainLLM
 from capability.demo_tools import TOOLS
 
 # Single shared instance — created once at module load.
 # RawLLM branch: no LangChainLLM constructed, no TOOLS_ANNOTATED needed.
-_agent = ReActAgent(llm=RawLLM(tools=TOOLS), max_steps=20)
+# _agent = ReActAgent(llm=RawLLM(tools=TOOLS), max_steps=20)
+_agent = ReActAgent(llm=LangChainLLM(tools=TOOLS), max_steps=20)
 
 # _agent is reused per chat message instead of _agent obj re-instantiation per message
 def _trip_planner_chat_handler(message, _history):
@@ -67,7 +69,7 @@ def trip_planner_agent_demo_interface():
     )
     demo.launch(debug=True)
 
-# uv run --active python gen_ai_core/agents/agentic_chat_interface.py
+# uv run --active python demo_driver/my_trip_planner_demo/agentic_trip_planner_chat_interface.py
 if __name__ == "__main__":
     print("Starting Trip Buddy...")
     trip_planner_agent_demo_interface()

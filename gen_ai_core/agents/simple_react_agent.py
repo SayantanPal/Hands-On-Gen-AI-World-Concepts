@@ -65,6 +65,16 @@ class ReActAgent:
 
         return "Stopped: too many tool calls without a final answer. I had to stop after too many steps. Try asking about one place at a time."
 
+    # ── RawLLM encapsulated loop — raw-SDK counterpart to run_agent_2 ─────────────────────
+    # run_agent_2  → LangChainLLM + TOOLS_ANNOTATED + list[BaseMessage]
+    # run_agent_3  → RawLLM       + TOOLS           + list[role dicts]
+    #
+    # Same signature (user_question, system_prompt) and same multi-round capability.
+    # The only difference is the engine: run_agent_3 uses the raw SDK instead of LangChain.
+    # _coerce_to_role_dicts inside RawLLM accepts a plain list of role dicts (branch 2),
+    # so no Prompt wrapper is needed — the two strings map directly to system/user roles.
+
+
     # ── Encapsulated multi-round loop — counterpart to run_agent ──────────────────────────
     # run_agent   → manually drives the ReAct loop: invoke_raw → inspect tool_calls → loop
     # run_agent_2 → delegates the loop to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
