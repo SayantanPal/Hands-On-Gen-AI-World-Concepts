@@ -74,6 +74,93 @@ Key points for a learner:
   for *one* question; a cascade chains *different* LLM calls (different roles/prompts), each a
   complete answer feeding the next. Loop = depth within one task; cascade = breadth across tasks.
 
+## Which `LangChainLLM` call to use inside a ReAct loop
+
+When writing a ReAct agent loop (like `ReActAgent` in `gen_ai_core/agents/simple_react_agent.py`),
+you need a call that returns the raw `AIMessage` — with `tool_calls` intact — so the loop can
+inspect it and decide whether to continue. Not every method does that:
+
+```
+  ┌──────────────────────────────────────┬─────────────────────────────────────────────────────────────┬───────────────────────────────────────────────────────────────────┐
+  │                Method                │                        What it does                         │                          Good for ReAct?                          │
+  ├──────────────────────────────────────┼─────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┤
+  │ self.llm.invoke(prompt)              │ Plain text, no tools, uses _llm_base                        │ No                                                                │
+  ├──────────────────────────────────────┼─────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┤
+  │ self.llm.invoke_with_tools(messages) │ One round of tool calling + summary — stops after one round │ No — the ReAct loop needs raw AIMessage back, not a final summary │
+  ├──────────────────────────────────────┼─────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┤
+  │ self.llm.chain(prompt).invoke(...)   │ LangChain pipe, text-only, _llm_base                        │ No                                                                │
+  ├──────────────────────────────────────┼─────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┤
+  │ self.llm._llm.invoke(messages)       │ Raw tool-bound model, returns AIMessage with tool_calls     │ Yes — but uses a private attribute (_llm)                         │
+  ├──────────────────────────────────────┼─────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┤
+  │ self.llm.invoke_raw(messages)        │ Same as above via a public wrapper method                   │ Yes — preferred; hides the private attribute                      │
+  └──────────────────────────────────────┴─────────────────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────────┘
+```
+
+`invoke_raw(messages)` is now a public method on `LangChainLLM` that does exactly
+`return self._llm.invoke(messages)` — it keeps the private attribute inside the class
+where it belongs, and gives callers a clean, stable name.
+
+## Why there is no `chain_with_tools()` — `chain()` vs `invoke_with_tools()`
+
+**What `chain()` does today**
+
+```python
+prompt | self._llm_base | StrOutputParser()
+```
+
+`_llm_base` has no tools bound, and `StrOutputParser` extracts plain text. The pipe returns a
+`RunnableSequence` whose `.invoke({variables})` gives you a `str`.
+
+**The tool-calling equivalent would be**
+
+```python
+prompt | self._llm | ToolsAgentOutputParser()
+```
+
+LangChain does expose `ToolsAgentOutputParser` (and the higher-level `create_tool_calling_agent`
+\+ `AgentExecutor`), which lets you build a chain that also handles tool execution. But there are
+real problems with this shape for this codebase:
+
+```
+  ┌────────────────┬───────────────────────────────────────────┬────────────────────────────────────────┐
+  │                │     chain(prompt).invoke(vars) style      │    invoke_with_tools(prompt, vars)     │
+  ├────────────────┼───────────────────────────────────────────┼────────────────────────────────────────┤
+  │ Output type    │ str (after StrOutputParser)               │ dict with text + tool_calls log        │
+  ├────────────────┼───────────────────────────────────────────┼────────────────────────────────────────┤
+  │ Tool execution │ needs AgentExecutor wrapping the chain    │ done in plain Python inside the method │
+  ├────────────────┼───────────────────────────────────────────┼────────────────────────────────────────┤
+  │ Transparency   │ tool calls are hidden inside the executor │ each tool call logged explicitly       │
+  ├────────────────┼───────────────────────────────────────────┼────────────────────────────────────────┤
+  │ Teaching value │ hides the loop                            │ shows every round clearly              │
+  ├────────────────┼───────────────────────────────────────────┼────────────────────────────────────────┤
+  │ Debuggability  │ harder to inspect intermediate steps      │ tool_calls list is returned            │
+  └────────────────┴───────────────────────────────────────────┴────────────────────────────────────────┘
+```
+
+The real issue: `chain()` using `StrOutputParser` already throws away the `AIMessage` structure.
+To add tools you'd swap to `ToolsAgentOutputParser` and wrap in `AgentExecutor` — at which point
+you've replaced 15 lines of readable Python loop with an opaque LangChain agent abstraction.
+That's the opposite of what this codebase teaches.
+
+`chain()` builds a pipe: `prompt | model | StrOutputParser()`
+
+The pipe is designed to terminate in a string. To add tool execution you'd need to swap
+`StrOutputParser` for `ToolsAgentOutputParser` and wrap the whole thing in `AgentExecutor` —
+that's LangChain's agent framework, which:
+
+1. **Hides the loop** — `AgentExecutor` runs the tool-call rounds internally; you can't see or control each turn.
+2. **Hides the tool calls** — no `tool_calls` list comes back, just a final `str`.
+3. **Throws away `AIMessage` structure** — `StrOutputParser` discards it; to get it back you'd have to remove the parser, which breaks the chain contract.
+4. **Replaces readable Python with framework magic** — `invoke_with_tools` is ~15 lines of explicit `for tc in response.tool_calls` loop; `AgentExecutor` is an opaque black box that does the same thing invisibly.
+
+The core mismatch: `chain()` is a *data pipeline* (`input → transform → output`). Tool calling
+is a *conversation loop* (`call → result → call again → …`). Those are fundamentally different
+shapes. LangChain's `AgentExecutor` forces the loop into a pipeline by hiding it — which works
+in production but destroys the teaching value this codebase is built around.
+
+`invoke_with_tools` and `invoke_with_multiple_tools_in_agentic_react_loop` keep every round
+visible on purpose.
+
 ## Where each method lives
 
 - `RawLLM` / `LangChainLLM` and their methods: [`gen_ai_core/llm/`](../../gen_ai_core/llm/) — see [`USAGE.md`](../../gen_ai_core/llm/USAGE.md) for the full API reference.

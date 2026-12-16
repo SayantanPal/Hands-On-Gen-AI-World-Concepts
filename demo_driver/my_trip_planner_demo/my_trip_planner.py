@@ -21,14 +21,15 @@ import math
 from gen_ai_core import Prompt, RawLLM
 from gen_ai_core.llm.langchain_llm import LangChainLLM
 from capability.demo_tools import compute_trip_cost
-from demo_driver.my_trip_planner_demo.sqlite_db_calls_demo import fetch_place_fast, fetch_place_fast_2
+from capability.demo_tools import fetch_destinations, list_destinations # annotated tools
+from local_demo_db.sqlite_demo_db_calls import fetch_place_fast, fetch_place_fast_2, list_destinations as list_destinations_unannotated
 from config import banner, event_banner, step, prettify_in_table_display, single_line
 import json
 import time
 from langchain_core.prompts import ChatPromptTemplate
 
 # ---------------------------------------------------------------------------
-# Tool functions (plain Python — no @tool decorator needed for RawLLM)
+# Unannotated Tool functions (plain Python — no @tool decorator needed for RawLLM) - requires manual tool description
 # ---------------------------------------------------------------------------
 # RawLLM tools are plain functions + a JSON Schema dict.
 # The @tool decorator is only needed for LangChain / Strands agents.
@@ -46,8 +47,6 @@ def lookup_place(place: str) -> dict:
     if not record:
         return {"error": f"{place} not found. Available: {', '.join(DESTINATIONS)}"}
     return {"place": place.title(), **record}
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +103,20 @@ TOOLS = [
         },
         "function": compute_trip_cost,
     },
+    {
+        "name": "list_destinations",
+        "description": "Return all destinations in the database as a list of dicts (place_id, name, trip_type, best_months).",
+        "parameters": {
+            "type": "object",
+            "properties": {},   # no parameters — takes no arguments
+            "required": [],
+        },
+        "function": list_destinations_unannotated,
+    },
 ]
+
+# using annotated already using @tools which does not require custom json explicit description like above unlike class member constant TOOLS
+TOOLS_ANNOTATED = [fetch_destinations, list_destinations, compute_trip_cost]
 
 # name → tool dict for schema lookup; name → function for execution
 TOOLS_MAP = {t["name"]: t for t in TOOLS}
@@ -908,7 +920,7 @@ A: **Trip Summary – Manali (4 nights, 3 friends)**
 | **Food + Activities** (₹1,300 per day × 4 days) | 5,200 per person |
 | **Total per person** | **20,866.67** |
 
-\*With 3 people you need **2 rooms** (each room holds 2 guests).  
+With 3 people you need **2 rooms** (each room holds 2 guests).  
 Room cost = 2 rooms × ₹2,500 × 4 nights = ₹20,000 → split among 3 friends = **₹6,666.67** each.
 
 ---
@@ -1071,7 +1083,7 @@ def demo_prompt_template_chain_with_manual_tool_calling(place: str = "Goa", peop
     # RCTFC system prompt — note the {total_per_person} slot survives into the string
     # Intended slots → single braces: {total_per_person} ✅
     # Literal braces (e.g. a JSON example in output_format="Return {\"ok\": true}") → must be doubled: {{"ok": true}}, or ChatPromptTemplate throws a KeyError / missing-variable error.
-    trip_explain_system_prompt = Prompt(
+    trip_cost_breakdown_explainer_system_prompt = Prompt(
         role="a trip planner for a group of friends",
         task="Explain the cost breakdown below in simple words.",
         constraints=[
@@ -1081,7 +1093,7 @@ def demo_prompt_template_chain_with_manual_tool_calling(place: str = "Goa", peop
     ).get_base_system_prompt()
 
     trip_explain_sys_and_usr_prompt = ChatPromptTemplate.from_messages([
-        ("system", trip_explain_system_prompt),                 # ← reused RCTFC scaffold, with a live {slot}
+        ("system", trip_cost_breakdown_explainer_system_prompt),                 # ← reused RCTFC scaffold, with a live {slot}
         ("human",
         "Trip: {name} ({trip_type}), best months {best_months}\n"
         "Group: {people} friends, {nights} nights at {stay_name}\n"
@@ -1164,8 +1176,8 @@ def demo_prompt_template_chain_with_manual_tool_calling(place: str = "Goa", peop
 
     print(f"\n[Chain] explanation:\n{answer}")
     print("\n" + "-" * 70)
-    print("  No tool calling here — Python did the DB lookup + math, the model")
-    print("  only turned the finished numbers into a human-friendly explanation.")
+    print("  No tool calling by Model here — Via manual tool calling, Python did the DB lookup + math")
+    print("  the model only turned the finished numbers into a human-friendly explanation.")
     print("-" * 70 + "\n")
 
 
@@ -1370,27 +1382,248 @@ def demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_se
     print(f"\n--- Go or Not Yet ---\n{trip_decision_result['text']}")
 
 
+# ===========================================================================
+# Demo: same sys prompt + RAG context + user query as demo_run_agent,
+#       but driven by LangChainLLM.invoke_with_tools (single-pass, no loop)
+# ===========================================================================
+
+def demo_run_agent():
+    from demo_driver.demo_rag_concepts.demo_rag import index_sample_trip_knowledge_base_src_doc_into_vector_db, top_k_retrieve_trip_chunk_from_vector_db
+    index_sample_trip_knowledge_base_src_doc_into_vector_db()
+
+    queries = [
+        "Where should I go to see the sea in winter?",
+        "Is it safe to go to the mountains in the rainy season?",
+        "How do we split hotel rooms between friends?",
+        "how do we split the cost?",
+
+        "We are 4 friends with ₹12,000 each. Can we do Goa for 3 nights?",
+        "Is Manali a good idea in July?",
+        "How much is Hampi for 5 friends, 2 nights?",
+        "Which trips fit ₹8,000 each for 3 friends, 2 nights?"
+    ]
+
+    user_question_query = (
+                            # "Place: {place} ({trip_type}) | Month: {month}\n"
+                            # "Friends: {people} | Nights: {nights} | Budget per person: ₹{budget_per_person}\n"
+                            f"{queries[4]}"
+                            )
+
+    # Retrieve RAG context FIRST so it can be embedded directly into the prompt string.
+    # (rag_context uses an f-string, so retrieved_context must exist before Prompt() is called)
+    retrieved_context = "\n\n".join(
+        f"[S{r}] {chunk}"
+        for r, chunk in enumerate(
+            top_k_retrieve_trip_chunk_from_vector_db(user_question_query, where={"topic": "money"}),
+            start=1,
+        )
+    )
+
+    sys_prompt = Prompt(
+                            role = "You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+                            task = (
+                                "When the user asks about a trip:\n"
+                                "1. Use fetch_destinations to fetch the place's prices.\n"
+                                "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                                "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+
+                                # "Answer the question using ONLY the sources below.\n"
+                                # "Cite sources like [S1].\n"
+                                # "If the answer is not in the sources, say you don't know.\n"
+
+                                "If the number of friends or nights is missing, ask for it before calculating.\n"
+                                "When the user asks to list places, call list_destinations."
+                            ),
+                            rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+                        ).get_base_system_prompt()
+
+    from gen_ai_core.agents.simple_react_agent import ReActAgent
+    agent = ReActAgent(tools = TOOLS_ANNOTATED)
+    # run_agent(user_question, system_prompt) — note argument order: user question first, system prompt second
+    final_answer = agent.run_agent(user_question_query, sys_prompt)
+    print(f"\n[Agent] Trip Buddy answered:\n{final_answer}")
+
+#
+# WHAT CHANGES vs demo_run_agent:
+#   demo_run_agent  → ReActAgent (multi-round loop via LangChainLLM.invoke_raw)
+#   this demo       → LangChainLLM.invoke_with_tools (single-pass, one tool round)
+#
+# EXPECTATION:
+#   Q4 ("4 friends, ₹12k, Goa 3 nights") needs fetch_place THEN compute_trip_cost.
+#   If the model batches them (guessing prices) the answer may look correct —
+#   but it is luck-based, not grounded (see LEARNER-NOTES §4).
+#   If the model sequences them (fetch first, then compute), the second tool call
+#   is silently dropped and the answer comes back incomplete.
+#   Compare the output with demo_run_agent to see the difference.
+
+def demo_run_agent_via_langchain_single_pass() -> None:
+    """Same sys prompt + RAG context + user query as demo_run_agent,
+    but via LangChainLLM.invoke_with_tools — single-pass (one tool round)."""
+    from demo_driver.demo_rag_concepts.demo_rag import (
+        index_sample_trip_knowledge_base_src_doc_into_vector_db,
+        top_k_retrieve_trip_chunk_from_vector_db,
+    )
+    index_sample_trip_knowledge_base_src_doc_into_vector_db()
+
+    queries = [
+        "Where should I go to see the sea in winter?",
+        "Is it safe to go to the mountains in the rainy season?",
+        "How do we split hotel rooms between friends?",
+        "how do we split the cost?",
+
+        "We are 4 friends with ₹12,000 each. Can we do Goa for 3 nights?",
+        "Is Manali a good idea in July?",
+        "How much is Hampi for 5 friends, 2 nights?",
+        "Which trips fit ₹8,000 each for 3 friends, 2 nights?"
+    ]
+
+    user_question_query = f"{queries[4]}"  # same query as demo_run_agent
+
+    # Retrieve RAG context FIRST (same as demo_run_agent — rag_context is an f-string)
+    retrieved_context = "\n\n".join(
+        f"[S{r}] {chunk}"
+        for r, chunk in enumerate(
+            top_k_retrieve_trip_chunk_from_vector_db(user_question_query, where={"topic": "money"}),
+            start=1,
+        )
+    )
+
+    # LangChainLLM.invoke_with_tools — single-pass, one tool round
+    # Uses TOOLS_ANNOTATED (same tool set as demo_run_agent's ReActAgent)
+    # Prompt fields are identical to demo_run_agent's sys_prompt — invoke_with_tools
+    # calls get_base_system_prompt() internally via _coerce_to_lc_messages → to_lc_messages
+    result = LangChainLLM(tools=TOOLS_ANNOTATED).invoke_with_tools(
+                                                                        Prompt(
+                                                                            role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+                                                                            task=(
+                                                                                "When the user asks about a trip:\n"
+                                                                                "1. Use fetch_destinations to fetch the place's prices.\n"
+                                                                                "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                                                                                "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+                                                                                "If the number of friends or nights is missing, ask for it before calculating.\n"
+                                                                                "When the user asks to list places, call list_destinations."
+                                                                            ),
+                                                                            rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+                                                                            user_query=user_question_query,
+                                                                        )
+                                                                    )
+
+    print(f"\n[LangChain single-pass] Trip Buddy answered:\n{result['text']}")
+    if result["tool_calls"]:
+        print(f"   Tools used: {[tc['name'] for tc in result['tool_calls']]}")
+    else:
+        print("   No tool calls made (model answered from context / training knowledge)")
+    print("\n\n")
+
+
+# ===========================================================================
+# Demo: same sys prompt + RAG context + user query as demo_run_agent,
+#       but driven by RawLLM.generate_response_content (single-pass, no loop)
+# ===========================================================================
+#
+# WHAT CHANGES vs demo_run_agent:
+#   demo_run_agent  → ReActAgent (multi-round loop via LangChainLLM.invoke_raw)
+#   this demo       → RawLLM.generate_response_content (single-pass)
+#
+# EXPECTATION:
+#   Same single-pass limitation as demo_run_agent_via_langchain_single_pass,
+#   but with the LOUD failure mode: if the model sequences its tool calls
+#   (fetch first, then compute), the second call is rejected with a 400 crash
+#   because RawLLM pops tools before the second API call (see LEARNER-NOTES §5).
+#   If it batches (guesses prices), it may appear to succeed silently — same
+#   silent-wrongness risk as LangChain single-pass (see LEARNER-NOTES §4).
+
+def demo_run_agent_via_raw_llm_single_pass() -> None:
+    """Same sys prompt + RAG context + user query as demo_run_agent,
+    but via RawLLM.generate_response_content — single-pass (one tool round).
+    May crash with 400 if the model sequences its tool calls."""
+    from demo_driver.demo_rag_concepts.demo_rag import (
+        index_sample_trip_knowledge_base_src_doc_into_vector_db,
+        top_k_retrieve_trip_chunk_from_vector_db,
+    )
+    index_sample_trip_knowledge_base_src_doc_into_vector_db()
+
+    queries = [
+        "Where should I go to see the sea in winter?",
+        "Is it safe to go to the mountains in the rainy season?",
+        "How do we split hotel rooms between friends?",
+        "how do we split the cost?",
+
+        "We are 4 friends with ₹12,000 each. Can we do Goa for 3 nights?",
+        "Is Manali a good idea in July?",
+        "How much is Hampi for 5 friends, 2 nights?",
+        "Which trips fit ₹8,000 each for 3 friends, 2 nights?"
+    ]
+
+    user_question_query = f"{queries[4]}"  # same query as demo_run_agent
+
+    # Retrieve RAG context FIRST (same as demo_run_agent — rag_context is an f-string)
+    retrieved_context = "\n\n".join(
+        f"[S{r}] {chunk}"
+        for r, chunk in enumerate(
+            top_k_retrieve_trip_chunk_from_vector_db(user_question_query, where={"topic": "money"}),
+            start=1,
+        )
+    )
+
+    # RawLLM.generate_response_content — single-pass, pops tools before 2nd call
+    # Uses TOOLS (plain JSON schema dicts with "name"/"description"/"parameters"/"function")
+    # NOT TOOLS_ANNOTATED — RawLLM reads t["name"] / t["function"] directly and cannot
+    # accept LangChain @tool objects.  TOOLS_ANNOTATED is for LangChainLLM / ReActAgent.
+    # Same underlying functions (fetch_place_fast, compute_trip_cost) — only the wrapper format differs.
+    try:
+        result = RawLLM(tools=TOOLS).generate_response_content(
+                                                                    Prompt(
+                                                                        role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+                                                                        task=(
+                                                                            "When the user asks about a trip:\n"
+                                                                            "1. Use fetch_destinations to fetch the place's prices.\n"
+                                                                            "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                                                                            "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+                                                                            "If the number of friends or nights is missing, ask for it before calculating.\n"
+                                                                            "When the user asks to list places, call list_destinations."
+                                                                        ),
+                                                                        rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+                                                                        user_query=user_question_query,
+                                                                    )
+                                                                )
+        print(f"\n[RawLLM single-pass] Trip Buddy answered:\n{result.text}")
+        if result.tool_calls:
+            print(f"   Tools used: {[tc['name'] for tc in result.tool_calls]}")
+        else:
+            print("   No tool calls made (model answered from context / training knowledge)")
+        print(f"   ({result.latency_ms:.0f} ms, {result.input_tokens} in / {result.output_tokens} out)")
+    except Exception as e:
+        # Expected if model sequences calls: 400 "Tool choice is none, but model called a tool"
+        print(f"\n[RawLLM single-pass] CRASHED (expected for multi-step questions): {type(e).__name__}: {e}")
+        print("   → The model tried to call a tool on round 2, but RawLLM had already removed them.")
+        print("   → Use demo_run_agent (ReActAgent) or demo_react_loop for multi-step questions.")
+    print("\n\n")
+
+
 # uv run --active python demo_driver/my_trip_planner_demo/my_trip_planner.py
 def main() -> None:
     banner("LLM with No In-Built Tool Calling Capability")
-    demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually()
-    demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence()
-    demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
-    demo_my_trip_advising_based_on_grounded_external_knowledge_base_instead_of_own_knowledge()
+    # demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually()
+    # demo_my_trip_cost_breakdown_using_lc_llm_with_no_tools_call_but_using_own_decision_intelligence()
+    # demo_my_trip_budget_decision_analysis_using_lc_llm_with_no_tools_call_but_passing_tool_results_manually_plus_own_intelligence_calculation()
+    # demo_my_trip_advising_based_on_grounded_external_knowledge_base_instead_of_own_knowledge()
 
-    demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling_and_with_manual_seq_pipeline_cascading()
 
-    demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
-    demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
-
-    demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
-    demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
-
-    demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
-    demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
-    demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
-
+    # demo_single_pass_limitation_using_langchain_llm()             # single-pass (LangChain for Q1): Q1/Q2 work, Q3 crashes
+    # demo_single_pass_limitation_using_raw_llm()                   # single-pass (RawLLM throughout): Q1/Q2 work, Q3 crashes
+    #
+    # demo_prompt_template_chain_with_manual_tool_calling()         # ChatPromptTemplate + chain — model explains, Python computes
+    # demo_prompt_template_chain_with_llm_implicit_tool_calling()   # pre-resolve fetch + bind only compute_trip_cost (single-pass tool call)
+    #
+    # demo_react_loop()                                             # ReAct loop (raw SDK) solves Q3
+    # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
+    # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    demo_run_agent()
+    # demo_run_agent_via_langchain_single_pass()                    # same agent query, single-pass via LangChainLLM.invoke_with_tools (quiet failure)
+    # demo_run_agent_via_raw_llm_single_pass()                      # same agent query, single-pass via RawLLM.generate_response_content (loud crash)
 if __name__ == "__main__":
     main()
 

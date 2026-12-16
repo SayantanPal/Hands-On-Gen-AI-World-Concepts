@@ -57,12 +57,12 @@ def fetch_place_fast_2(place: str) -> dict | None:
       fetch_place_fast_2 → calls query_one() which locks internally, zips cols
     """
     cols = (
-        "place_id", "name", "trip_type", "best_months",
+        "place_id", "name", "trip_type", "state", "best_months",
         "stay_name", "room_price_per_night",
         "travel_mode", "travel_cost_per_person", "daily_spend_per_person",
     )
     row = _shared_db.query_one("""
-        SELECT p.place_id, p.name, p.trip_type, p.best_months,
+        SELECT p.place_id, p.name, p.trip_type, p.state, p.best_months,
                s.stay_name, s.room_price_per_night,
                c.travel_mode, c.travel_cost_per_person, c.daily_spend_per_person
         FROM places p
@@ -72,7 +72,7 @@ def fetch_place_fast_2(place: str) -> dict | None:
     """, (place, place))
     return dict(zip(cols, row)) if row else None
 
-def list_places() -> list[dict]:
+def list_destinations() -> list[dict]:
     """A short list of every destination."""
     import sqlite3
     with _shared_db._lock:

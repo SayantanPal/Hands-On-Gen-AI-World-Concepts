@@ -8,6 +8,9 @@ embedding_model = embedder.get_embedder_model(kind="huggingface")
 client = chromadb.Client()
 vector_db_collection = client.create_collection("demo_trip_tips", metadata={"hnsw:space": "cosine"})
 
+# =============================================================================
+# DEMO DOCUMENT CORPUS
+# =============================================================================
 # Sample Doc Knowledge Base for trip advisor
 TRIP_TRAVEL_DOC_KB = [
     {"id": "trip-cost",     "text": "Trip cost per person = travel + stay share + daily spend x nights.",                                                                                       "meta": {"topic": "money"}},
@@ -21,11 +24,9 @@ TRIP_TRAVEL_DOC_KB = [
     {"id": "buffer",        "text": "Keep a 10% buffer on top of the total for surprises like a cab surge or a missed bus.",                                                                    "meta": {"topic": "travel_tip"}},
     {"id": "pack",          "text": "Mountain weather changes fast: carry a rain jacket and warm layers even in summer.",                                                                       "meta": {"topic": "travel_tip"}},
     {"id": "splitting",     "text":  "Split shared costs (stay, cabs, fuel) equally. Personal shopping is never split.",                                                                        "meta": {"topic": "money"}},
-    {"id": "weekdays",      "text":  "Weekday stays are often 20-30% cheaper than weekends.",                                                                                                   "meta": {"topic": "travel_tip"}},
     {"id": "long-weekend",  "text": "Long weekends and New Year push Goa prices up sharply; book early or pick Gokarna instead.",                                                               "meta": {"topic": "travel_tip"}},
     {"id": "overnight",     "text": "Overnight buses and trains save the cost of one night's stay.",                                                                                            "meta": {"topic": "travel_tip"}},
     {"id": "big-group",     "text":  "Groups bigger than 6: a villa or homestay is usually cheaper than many hotel rooms.",                                                                     "meta": {"topic": "travel_tip"}},
-
 ]
 
 
@@ -42,6 +43,9 @@ TRIP_TRAVEL_DOC_KB = [
 #     ("pack",       "Mountain weather changes fast: carry a rain jacket and warm layers even in summer.",               {"topic": "travel_tip"}),
 # ]
 
+# =============================================================================
+# Way - A. INDEXING AND EMBEDDING SRC DOC INTO VECTOR DB
+# =============================================================================
 def index_sample_trip_knowledge_base_src_doc_into_vector_db(docs: list[dict] = TRIP_TRAVEL_DOC_KB):
     event_banner("Embedding and storing documents in Vector DB")
 
@@ -53,19 +57,9 @@ def index_sample_trip_knowledge_base_src_doc_into_vector_db(docs: list[dict] = T
     )
     print(f"Trip Knowledge Base Collection has {vector_db_collection.count()} documents\n")
 
-def index_src_documents_from_kb(files: list[str] = [data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"]):
-    event_banner("Index Source Document")
-    chunks = []
-    for f in files:
-        text = open(f, encoding="utf-8").read()
-        # naive chunking: one chunk per paragraph (blank-line separated)
-        chunks += [p.strip() for p in text.split("\n\n") if len(p.strip()) > 40]
-
-    src_doc_embedding_vectors = embedding_model.embed_documents(chunks)           # shape: (number_of_chunks, dimensions)
-    print(f"Indexed {len(chunks)} chunks with {embedding_model.name} -> matrix {src_doc_embedding_vectors.shape}")
-    return src_doc_embedding_vectors, chunks
-
-
+# Uses Vector DB to search and perform vector similarity on query embedding
+# source doc embedding vector are precomputed and stored in vector DB using index_sample_trip_knowledge_base_src_doc_into_vector_db
+# executing index_sample_trip_knowledge_base_src_doc_into_vector_db prior to executing this method is a MUST for loading source doc embedding vectors into vector db
 def top_k_retrieve_trip_chunk_from_vector_db(question_query: str, k: int = 3, where: dict | None = None)-> list[str]:
     """Find the n tips closest in meaning to `query`.
 
@@ -79,7 +73,24 @@ def top_k_retrieve_trip_chunk_from_vector_db(question_query: str, k: int = 3, wh
     results = vector_db_collection.query(**kwargs)
     return results["documents"][0] # return "\n".join(f"- {chunk}" for chunk in results["documents"][0])
 
+# =============================================================================
+# Way - B. INDEXING AND CREATING EMBEDDING SRC DOC TEMPORARILY IN VARIABLES
+# =============================================================================
+def index_src_documents_from_kb(files: list[str] = [data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"]):
+    event_banner("Index Source Document")
+    chunks = []
+    for f in files:
+        text = open(f, encoding="utf-8").read()
+        # naive chunking: one chunk per paragraph (blank-line separated)
+        chunks += [p.strip() for p in text.split("\n\n") if len(p.strip()) > 40]
 
+    src_doc_embedding_vectors = embedding_model.embed_documents(chunks)           # shape: (number_of_chunks, dimensions)
+    print(f"Indexed {len(chunks)} chunks with {embedding_model.name} -> matrix {src_doc_embedding_vectors.shape}")
+    return src_doc_embedding_vectors, chunks
+
+
+# on the fly receive source doc embedding vector
+# and perform vector similarity on the fly on query embedding
 def retrieve_doc_chunks_for_query(question_query: str, src_doc_embedding_vectors, chunks, top_k:int = 3):
     event_banner("Retrieve Document Chunks")
     import numpy as np
@@ -95,6 +106,9 @@ def retrieve_doc_chunks_for_query(question_query: str, src_doc_embedding_vectors
     return top_k_chunks
 
 
+# =============================================================================
+# AUGMENT
+# =============================================================================
 def get_augmented_sys_prompt_from_retrieved_chunks_with_user_query_prompt(question_query: str, top_k_chunks: list[str]):
     event_banner("Augment Prompt with Retrieved Chunks")
     retrieved_context = "\n\n".join(f"[S{r}] {chunk}" for r, chunk in enumerate(top_k_chunks, start=1))
@@ -128,7 +142,9 @@ def get_augmented_trip_planner_advisor_sys_prompt_from_retrieved_chunks_with_use
                                                 ]
     )
 
-
+# =============================================================================
+# RAG DEMO
+# =============================================================================
 def generate_trip_planner_advisor_response(llm: LangChainLLM, trip_explain_sys_and_usr_prompt: Prompt, trip_user_data):
     event_banner("Generate Trip Planner Answer Response via LC SDK from Augmented Prompt")
 
@@ -155,7 +171,7 @@ def generate_llm_ans_response_from_augmented_prompt(llm: RawLLM, augmented_promp
 
 
 def retrieve_augment_generate_sample():
-    event_banner("RAG SAMPLE DEMO")
+    event_banner("RAG SAMPLE DEMO WITHOUT USING VECTOR DB")
     src_doc_embedding_vectors, all_doc_chunks = index_src_documents_from_kb(files=[data_dir / "refund_policy_2025.md", data_dir / "delivery_and_shipping.md"])
     import sys
     question_query = sys.argv[1] if len(sys.argv) > 1 else "How many days do I have to return a mobile phone?"
@@ -164,7 +180,7 @@ def retrieve_augment_generate_sample():
     generate_llm_ans_response_from_augmented_prompt(RawLLM(), augmented_prompt)
 
 def retrieve_augment_generate_trip_advise():
-    event_banner("RAG TRIP ADVISOR THEMED DEMO")
+    event_banner("RAG TRIP ADVISOR THEMED DEMO USING VECTOR DB")
     index_sample_trip_knowledge_base_src_doc_into_vector_db()
     queries = [
         "Where should I go to see the sea in winter?",

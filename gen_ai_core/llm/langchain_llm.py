@@ -81,10 +81,30 @@ class LangChainLLM:
         else:
             self._llm = self._llm_base
 
+    def get_tools(self) -> list[Any]:
+        """Return the tools this instance was constructed with (empty list if none)."""
+        return self._tools or []
+
     def invoke(self, prompt: Prompt) -> str:
         """Plain text completion — uses base model (no tool calling)."""
         resp = self._llm_base.invoke(prompt.to_lc_messages())
         return getattr(resp, "text", None) or resp.content
+
+    def invoke_raw(self, messages: list) -> Any:
+        """Return the raw AIMessage from the tool-bound model — no execution, no summarisation.
+
+        This is the right call for a ReAct loop: the caller inspects response.tool_calls
+        to decide whether to run tools and continue, or stop.  invoke_with_tools() closes
+        the loop internally and returns a final dict, which is the wrong shape for a loop.
+
+        Args:
+            messages: already-built list[BaseMessage] (SystemMessage, HumanMessage, ToolMessage …)
+
+        Returns:
+            AIMessage — with .tool_calls populated if the model wants to call a tool,
+            or with .content set if it has a final answer.
+        """
+        return self._llm.invoke(messages)  # _llm = _llm_base.bind_tools(tools)
 
     def invoke_with_tools(self, prompt: Any, variables: dict | None = None) -> dict:
         """Single-pass tool calling: model requests tools → we execute → model summarises.

@@ -5,29 +5,143 @@ from typing import Any
 
 from config.settings import Settings, get_settings
 from gen_ai_core.llm.langchain_llm import LangChainLLM
+from gen_ai_core.llm.raw_llm import RawLLM
+from capability.demo_tools import TOOLS_ANNOTATED, TOOLS
 
 
 class ReActAgent:
-    def __init__(self, tools: list[Any], settings: Settings | None = None, max_steps: int = 8):
-        self.tool_map = {t.name: t for t in tools}
+    def __init__(self,
+                 llm: LangChainLLM | RawLLM | None = None,
+                 tools: list[Any] | None = None,
+                 settings: Settings | None = None,
+                 max_steps: int = 8):
         self.max_steps = max_steps
-        self.llm = LangChainLLM(settings or get_settings(), tools=tools).model
 
-    # ── Simple agent loop ─────────────────────────────────────────────────────────
-    def run(self, user_question: str, system_prompt: str) -> str:
+        # Derive the right tools format from the LLM type:
+        #   RawLLM       → needs plain-dict TOOLS       (t["name"] / t["function"])
+        #   LangChainLLM → needs StructuredTool TOOLS_ANNOTATED (t.name / t.invoke())
+        # If no llm is passed, default to LangChainLLM + TOOLS_ANNOTATED.
+        if isinstance(llm, RawLLM):
+            self.llm = llm
+            # get_tools() is the public accessor — avoids coupling to the private _tools attribute.
+            # Falls back to the constructor's tools arg, then module-level TOOLS.
+            self.raw_tools = llm.get_tools() or tools or TOOLS
+            self.tool_map = {}                        # unused on RawLLM path; run_agent/run_agent_2 need LangChainLLM
+        else: # fallback to langchain
+            # Derive lc_tools first — self.llm construction depends on it.
+            # Priority: tools already bound on the passed-in LLM → constructor tools arg → module default.
+            # get_tools() returns [] (falsy) when LangChainLLM was constructed without tools,
+            # so the fallback chain correctly reaches TOOLS_ANNOTATED in that case.
+            self.lc_tools = (llm.get_tools() if isinstance(llm, LangChainLLM) else None) or tools or TOOLS_ANNOTATED
+            self.tool_map = {t.name: t for t in self.lc_tools}
+            # Use the passed-in LLM if it already has tools bound; otherwise construct a fresh one.
+            # When llm=None (default path), always construct fresh with self.lc_tools.
+            # When a LangChainLLM with no tools is passed, construct fresh so self.llm and
+            # self.lc_tools stay in sync — a toolless LangChainLLM would never emit tool_calls.
+            if isinstance(llm, LangChainLLM) and llm.get_tools():
+                self.llm = llm                                                           # reuse — tools already bound
+            else:
+                self.llm = LangChainLLM(settings or get_settings(), tools=self.lc_tools) # construct fresh
+
+    # ── Simple agent ReAct loop ─────────────────────────────────────────────────────────
+    def run_agent(self, user_question: str, system_prompt: str) -> str:
         from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
-        messages: list[Any] = [SystemMessage(content=system_prompt), HumanMessage(content=user_question)]
+        messages: list[Any] = [SystemMessage(content=system_prompt),
+                               HumanMessage(content=user_question)]
 
-        for _ in range(self.max_steps):
-            response = self.llm.invoke(messages) # model reads everything so far
+        for iteration in range(1, self.max_steps + 1):  # 1-based so the log reads "round 1", "round 2", ...
+            response = self.llm.invoke_raw(messages) # invoke_raw returns the raw AIMessage — tool_calls intact — so the loop can inspect and continue
             messages.append(response)
 
-            # No tool calls → the model is done, this is the final answer
+            # No tool calls requested → the model is done, this is the final answer
             if not getattr(response, "tool_calls", None):
                 return getattr(response, "text", None) or response.content
 
-            for tc in response.tool_calls:
+            for tc in response.tool_calls: # Act: run each requested tool
                 result = self.tool_map[tc["name"]].invoke(tc["args"])
-                print(f"    [LC ReAct round {iteration}] {tc['name']}({tc['args']}) → {result[:120]}...") # print(f"  [tool] {tc['name']}({tc['args']}) → {result}")
-                messages.append(ToolMessage(content=json.dumps(result), tool_call_id=tc["id"]))
-        return "Stopped: too many tool calls without a final answer."
+                result_str = json.dumps(result) if not isinstance(result, str) else result
+                print(f"    [LC ReAct round {iteration}] {tc['name']}({tc['args']}) → {result_str[:120]}...") # print(f"  [tool] {tc['name']}({tc['args']}) → {result}")
+                messages.append(ToolMessage(content=json.dumps(result), tool_call_id=tc["id"])) # Observe: hand the result back to agent
+
+        return "Stopped: too many tool calls without a final answer. I had to stop after too many steps. Try asking about one place at a time."
+
+    # ── Encapsulated multi-round loop — counterpart to run_agent ──────────────────────────
+    # run_agent   → manually drives the ReAct loop: invoke_raw → inspect tool_calls → loop
+    # run_agent_2 → delegates the loop to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
+    #               Same multi-round capability, the loop logic lives inside LangChainLLM.
+    #
+    # The single-pass teaching point (invoke_with_tools limitation) is already covered by
+    # demo_single_pass_limitation_using_langchain_llm in my_trip_planner.py — no need to
+    # duplicate it here.
+    def run_agent_2(self, user_question: str, system_prompt: str) -> str:
+        """Multi-round ReAct loop — delegates to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop.
+
+        Functionally equivalent to run_agent (both are multi-round), but the loop
+        is encapsulated inside LangChainLLM rather than hand-driven here.
+        invoke_with_multiple_tools_in_agentic_react_loop accepts list[BaseMessage]
+        directly, so the message structure is identical to run_agent.
+        """
+        from langchain_core.messages import HumanMessage, SystemMessage
+        # Same message list as run_agent — the loop method accepts list[BaseMessage]
+        # via _coerce_to_lc_messages branch 2 (isinstance(prompt, list)).
+        messages: list[Any] = [SystemMessage(content=system_prompt),
+                               HumanMessage(content=user_question)]
+        result = self.llm.invoke_with_multiple_tools_in_agentic_react_loop(messages, max_iterations=self.max_steps)
+        return result["text"]
+
+    # ── RawLLM multi-round ReAct loop — raw SDK counterpart to run_agent ──────────────────
+    # run_agent          → LangChainLLM + TOOLS_ANNOTATED  (LangChain ReAct loop via invoke_raw)
+    # run_trip_buddy_agent → RawLLM + TOOLS               (raw SDK ReAct loop via invoke_with_multiple_tools_in_agentic_react_loop)
+    #
+    # Same multi-round capability, different engine. RAG context is retrieved internally
+    # so the caller only passes the user question. Compare output with run_agent to see
+    # that both engines produce the same result — only the plumbing differs.
+    def run_trip_buddy_agent(self, user_question_query: str) -> str:
+        """Multi-round ReAct loop using RawLLM + TOOLS (plain dicts).
+
+        RAG context is retrieved internally (same index + top_k calls as
+        demo_run_agent_via_raw_llm_single_pass). Tools stay bound on every
+        round so sequential calls (fetch_place → compute_trip_cost) work.
+
+        Raw SDK counterpart to run_agent — same result, different engine.
+        """
+        from gen_ai_core.prompts.prompt import Prompt
+        from demo_driver.demo_rag_concepts.demo_rag import (
+            index_sample_trip_knowledge_base_src_doc_into_vector_db,
+            top_k_retrieve_trip_chunk_from_vector_db,
+        )
+        # RAG retrieval — same pattern as demo_run_agent_via_raw_llm_single_pass
+        index_sample_trip_knowledge_base_src_doc_into_vector_db()
+        retrieved_context = "\n\n".join(
+            f"[S{r}] {chunk}"
+            for r, chunk in enumerate(
+                top_k_retrieve_trip_chunk_from_vector_db(user_question_query, where={"topic": "money"}),
+                start=1,
+            )
+        )
+
+        # invoke_with_multiple_tools_in_agentic_react_loop keeps tools bound every round —
+        # no single-pass limitation. The model can call fetch_place then compute_trip_cost
+        # in separate rounds, same as run_agent does via LangChainLLM.invoke_raw.
+        #
+        # Use self.raw_tools if a RawLLM was passed to __init__ (plain dicts already set).
+        # Otherwise fall back to the module-level TOOLS — RawLLM always needs plain dicts,
+        # never TOOLS_ANNOTATED (StructuredTool objects have no ["name"] key → KeyError).
+        raw_tools = getattr(self, "raw_tools", TOOLS)
+        result = RawLLM(tools=raw_tools).invoke_with_multiple_tools_in_agentic_react_loop(
+            Prompt(
+                role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+                task=(
+                    "When the user asks about a trip:\n"
+                    "1. Use fetch_place to fetch the place's prices.\n"
+                    "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                    "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+                    "If the number of friends or nights is missing, ask for it before calculating.\n"
+                    "When the user asks to list places, call list_destinations."
+                ),
+                rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+                user_query=user_question_query,
+            ),
+            max_iterations=self.max_steps,  # honours the constructor's max_steps cap
+        )
+        return result["text"]

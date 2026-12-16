@@ -486,6 +486,339 @@ a deliberate, inspectable artifact you can log, validate, or swap.
 
 ---
 
+## 13. Why there is no `chain_with_tools()` — `chain()` vs `invoke_with_tools()`
+
+**What `chain()` does today**
+
+```python
+prompt | self._llm_base | StrOutputParser()
+```
+
+`_llm_base` has no tools bound, and `StrOutputParser` extracts plain text. The pipe returns a
+`RunnableSequence` whose `.invoke({variables})` gives you a `str`.
+
+**The tool-calling equivalent would be**
+
+```python
+prompt | self._llm | ToolsAgentOutputParser()
+```
+
+LangChain does expose `ToolsAgentOutputParser` (and the higher-level `create_tool_calling_agent`
+\+ `AgentExecutor`), which lets you build a chain that also handles tool execution. But there are
+real problems with this shape for this codebase:
+
+| | `chain(prompt).invoke(vars)` style | `invoke_with_tools(prompt, vars)` |
+|---|---|---|
+| Output type | `str` (after `StrOutputParser`) | `dict` with `text` + `tool_calls` log |
+| Tool execution | needs `AgentExecutor` wrapping the chain | done in plain Python inside the method |
+| Transparency | tool calls are hidden inside the executor | each tool call logged explicitly |
+| Teaching value | hides the loop | shows every round clearly |
+| Debuggability | harder to inspect intermediate steps | `tool_calls` list is returned |
+
+The real issue: `chain()` using `StrOutputParser` already throws away the `AIMessage` structure.
+To add tools you'd swap to `ToolsAgentOutputParser` and wrap in `AgentExecutor` — at which point
+you've replaced 15 lines of readable Python loop with an opaque LangChain agent abstraction.
+That's the opposite of what this codebase teaches.
+
+`chain()` builds a pipe: `prompt | model | StrOutputParser()`
+
+The pipe is designed to terminate in a string. To add tool execution you'd need to swap
+`StrOutputParser` for `ToolsAgentOutputParser` and wrap the whole thing in `AgentExecutor` —
+that's LangChain's agent framework, which:
+
+1. **Hides the loop** — `AgentExecutor` runs the tool-call rounds internally; you can't see or control each turn.
+2. **Hides the tool calls** — no `tool_calls` list comes back, just a final `str`.
+3. **Throws away `AIMessage` structure** — `StrOutputParser` discards it; to get it back you'd have to remove the parser, which breaks the chain contract.
+4. **Replaces readable Python with framework magic** — `invoke_with_tools` is ~15 lines of explicit `for tc in response.tool_calls` loop; `AgentExecutor` is an opaque black box that does the same thing invisibly.
+
+The core mismatch: `chain()` is a *data pipeline* (`input → transform → output`). Tool calling
+is a *conversation loop* (`call → result → call again → …`). Those are fundamentally different
+shapes. LangChain's `AgentExecutor` forces the loop into a pipeline by hiding it — which works
+in production but destroys the teaching value this codebase is built around.
+
+`invoke_with_tools` and `invoke_with_multiple_tools_in_agentic_react_loop` keep every round
+visible on purpose.
+
+---
+
+## 14. `TOOLS` vs `TOOLS_ANNOTATED` — why there are two tool lists for the same functions
+
+You will notice `my_trip_planner.py` defines two separate tool lists that point at the
+**same underlying functions**:
+
+```python
+TOOLS            = [{"name": "fetch_place", "description": ..., "parameters": ..., "function": fetch_place_fast}, ...]
+TOOLS_ANNOTATED  = [fetch_destinations, list_destinations, compute_trip_cost]   # @tool-decorated StructuredTools
+```
+
+They are not duplicates — they exist because `RawLLM` and `LangChainLLM` / `ReActAgent`
+speak **different tool formats**.
+
+### The two formats
+
+**`TOOLS` — plain JSON schema dicts (RawLLM format)**
+
+```python
+{
+    "name":        "fetch_place",
+    "description": "...",
+    "parameters":  {...},   # JSON Schema object
+    "function":    fetch_place_fast,   # plain Python callable
+}
+```
+
+`RawLLM` reads this dict directly — `t["name"]`, `t["function"]`, `t["parameters"]`.
+It converts the dicts to the OpenAI/Groq/Anthropic wire format (`{"type": "function", "function": {...}}`).
+It calls the function as `fn(**args)` or `fn.invoke(args)` depending on whether it has `.invoke`.
+
+**`TOOLS_ANNOTATED` — LangChain `@tool` / `StructuredTool` objects (LangChain format)**
+
+```python
+@tool
+def fetch_destinations(place: str) -> dict:
+    """..."""
+    return fetch_place_fast_2(place)
+```
+
+The `@tool` decorator wraps the function in a `StructuredTool` object that carries:
+- `.name` — inferred from the function name
+- `.description` — inferred from the docstring
+- `.args_schema` — auto-generated from the type annotations (Pydantic model)
+
+`LangChainLLM` and `ReActAgent` call `model.bind_tools(tools)` which LangChain handles
+natively for `StructuredTool` objects. Execution goes through `tool.invoke({args})`.
+
+### `.invoke()` — present on `@tool` objects, absent on plain functions
+
+This is the most visible execution difference between the two formats.
+
+A LangChain `StructuredTool` (produced by `@tool`) carries a built-in `.invoke()` method:
+
+```python
+# TOOLS_ANNOTATED — StructuredTool
+compute_trip_cost.invoke({"people": 4, "nights": 3, ...})   # ✅ works
+compute_trip_cost(people=4, nights=3, ...)                   # ✅ also works (callable)
+```
+
+A plain Python function (stored in `TOOLS["function"]`) has no `.invoke()`:
+
+```python
+# TOOLS — plain function
+fetch_place_fast.invoke({"place": "Goa"})    # ❌ AttributeError: 'function' has no attribute 'invoke'
+fetch_place_fast(place="Goa")                # ✅ normal call
+fetch_place_fast(**{"place": "Goa"})         # ✅ dict-unpack call (how RawLLM calls it)
+```
+
+**To mimic `.invoke()` behaviour for plain functions** — use this duck-type dispatch pattern,
+which is exactly what `RawLLM` and `LangChainLLM._exec_tool()` already do internally:
+
+```python
+result = fn.invoke(args) if hasattr(fn, "invoke") else fn(**args)
+```
+
+This one line handles both formats: `StructuredTool` → `.invoke(dict)`;
+plain function → `**dict` unpacking. Use it whenever you need a universal executor.
+
+### Full comparison table
+
+| Dimension | `TOOLS` (plain dict) | `TOOLS_ANNOTATED` (`@tool` / `StructuredTool`) |
+|---|---|---|
+| **Schema definition** | Manual — every field (`name`, `description`, `parameters`) written by hand | Automatic — `@tool` infers `name` from function name, `description` from docstring, schema from type annotations |
+| **Schema drift risk** | High — if you rename a parameter, you must update the dict too | None — schema re-derives from the signature on every import |
+| **Access style** | Dict keys: `t["name"]`, `t["parameters"]`, `t["function"]` | Object attributes: `t.name`, `t.args_schema`, `t.invoke()` |
+| **Invoke plain function** | `t["function"](**args)` or `t["function"].invoke(args)` if it has `.invoke` | `t.invoke(args)` — always present |
+| **Manual `.invoke()` mimic** | `fn.invoke(args) if hasattr(fn, "invoke") else fn(**args)` | Not needed — `.invoke()` is built in |
+| **Wire format built by** | `RawLLM._openai_tool_defs()` — manual dict loop | `model.bind_tools(tools)` — LangChain handles it |
+| **Tool map key** | `t["name"]` (dict key) | `t.name` (attribute) |
+| **`tc["args"]` in ReAct loop** | N/A — `TOOLS` is not used in a LangChain ReAct loop | `tc["args"]` is a plain `dict` on every `AIMessage.tool_calls[i]` — LangChain normalises the model's JSON output into this structure regardless of whether you bound plain dicts or `StructuredTool` objects. It is **always present and always a dict** — not an attribute of the tool format |
+| **`tc["name"]` in ReAct loop** | N/A — same reason | Same normalisation: LangChain always puts the called tool's name in `tc["name"]` (string). This is LangChain **output-side** data from `AIMessage.tool_calls`, not related to how the tool was registered |
+| **`ReActAgent` compatible?** | ❌ — `__init__` does `{t.name: t for t in tools}`, which breaks on plain dicts | ✅ — natural fit |
+| **Boilerplate** | High — explicit and educational | Low — idiomatic LangChain |
+
+### Cross-compatibility — can both formats be used with both engines?
+
+| Format | `RawLLM` | `LangChainLLM` | `ReActAgent` |
+|---|---|---|---|
+| `TOOLS` (plain dicts) | ✅ **native** — reads `t["name"]`/`t["function"]` directly | ⚠️ **partially** — `_build_model_from_llm_provider` checks `isinstance(t, dict)` and handles it, but `.invoke()` path is not available so execution falls back to `t["function"](**args)` | ❌ for `run_agent` / `run_agent_2` — `__init__` calls `t.name` (attribute), raises `TypeError` on a plain dict. ✅ for `run_trip_buddy_agent` — constructs its own `RawLLM(tools=TOOLS)` internally, bypasses `__init__` entirely |
+| `TOOLS_ANNOTATED` (`@tool`) | ❌ — `RawLLM` reads `t["name"]` / `t["function"]` as dict keys; a `StructuredTool` has no `["name"]` key → `KeyError` | ✅ **native** — `bind_tools()` accepts `StructuredTool` natively, `.invoke()` available | ✅ **native** for `run_agent` / `run_agent_2` — `t.name` and `t.invoke()` both present. ✗ not used by `run_trip_buddy_agent` (it hardcodes `RawLLM + TOOLS`) |
+
+**Reason `RawLLM` cannot accept `TOOLS_ANNOTATED`:**
+`RawLLM` builds its schema loop with `t["name"]` (dict key access). A `StructuredTool` object
+does not support `[]` indexing — it raises `KeyError` immediately. There is no duck-typing
+fallback in `RawLLM`.
+
+**Reason `LangChainLLM` accepts both (with a caveat):**
+`LangChainLLM._build_model_from_llm_provider()` explicitly checks `isinstance(t, dict)` before
+falling back to `hasattr(t, "name")`, so it builds a valid execute-map for either format.
+However, `model.bind_tools()` itself only reliably handles `StructuredTool` objects — plain
+dicts work because LangChain also accepts OpenAI-style tool dicts in `bind_tools`, but this
+is an undocumented convenience, not a guarantee.
+
+**Reason `ReActAgent` requires `TOOLS_ANNOTATED` only:**
+`__init__` builds `self.tool_map = {t.name: t for t in tools}` — attribute access `.name`,
+not dict key `["name"]`. Passing `TOOLS` raises `TypeError: 'dict' object is not subscriptable`
+(or `AttributeError` depending on Python version). The fix would be
+`t.name if hasattr(t, "name") else t["name"]`, but since `ReActAgent` is a pure LangChain
+class (uses `ToolMessage`, `invoke_raw`, `bind_tools`), there is no value in making it accept
+plain dicts — use `TOOLS_ANNOTATED`.
+
+**Exception — `run_trip_buddy_agent` uses `RawLLM + TOOLS` directly (bypasses `__init__`):**
+`run_trip_buddy_agent` constructs its own `RawLLM(tools=TOOLS)` inside the method body — it
+does **not** use `self.llm` or `self.tool_map`. This means it is not subject to the
+`{t.name: t}` constraint above. The plain-dict `TOOLS` list works here because `RawLLM` reads
+`t["name"]` / `t["function"]` natively. It is a raw-SDK counterpart to `run_agent`, sharing
+the same class only for logical grouping, not because it uses any `ReActAgent` infrastructure.
+
+**`tc["args"]` and `tc["name"]` are output-side — format-independent:**
+Both `tc["args"]` and `tc["name"]` come from `AIMessage.tool_calls[i]` — the LangChain
+response object. LangChain normalises the model's raw JSON output into this structure on
+**every** response, regardless of whether the tools were registered as plain dicts or
+`StructuredTool` objects. This means:
+
+```python
+# Both of these produce the same tc["name"] / tc["args"] in the loop:
+LangChainLLM(tools=TOOLS).invoke_raw(messages)           # plain dicts registered
+LangChainLLM(tools=TOOLS_ANNOTATED).invoke_raw(messages) # StructuredTool objects registered
+
+for tc in response.tool_calls:
+    tc["name"]   # ← always a string, always present
+    tc["args"]   # ← always a plain dict, already parsed from JSON
+```
+
+The confusion arises because `tc["args"]` looks like dict access — the same as `t["name"]`
+in `TOOLS`. But they are completely different things:
+- `t["name"]` → accessing a key on your *input* tool definition dict (before the LLM call)
+- `tc["args"]` → accessing a key on the *output* `AIMessage.tool_calls` item (after the LLM call)
+
+The output structure is owned by LangChain. The input structure is owned by you.
+
+### Why keep both — not just one?
+
+- **`TOOLS`** is the *explicit, educational* format: every field is hand-written and visible.
+  It shows learners exactly what a tool schema looks like and how the model reads it.
+  It is also the only format `RawLLM` accepts.
+
+- **`TOOLS_ANNOTATED`** is the *idiomatic LangChain* format: schema is derived automatically
+  from type annotations and docstrings. Less boilerplate, less chance of schema drift when the
+  function signature changes. Used by `LangChainLLM` and `ReActAgent`.
+
+Both wrap the **same underlying functions** (`fetch_place_fast`/`fetch_place_fast_2`,
+`compute_trip_cost`) — only the envelope differs. The pairing exists deliberately so both
+demo paths (`RawLLM` demos and `LangChainLLM`/`ReActAgent` demos) stay runnable with their
+native format, while learners can compare the two side-by-side.
+
+### Three methods inside `ReActAgent` — the full contrast
+
+`ReActAgent` now contains three methods that illustrate the same multi-round capability
+from three different angles:
+
+| Method | Engine | Tools format | Loop mechanism | Input |
+|---|---|---|---|---|
+| `run_agent` | `LangChainLLM` (via `self.llm`) | `TOOLS_ANNOTATED` | **Manual** — `invoke_raw` → inspect `tool_calls` → append `ToolMessage` → loop | `user_question`, `system_prompt` |
+| `run_agent_2` | `LangChainLLM` (via `self.llm`) | `TOOLS_ANNOTATED` | **Encapsulated** — delegates entire loop to `invoke_with_multiple_tools_in_agentic_react_loop` | `user_question`, `system_prompt` |
+| `run_trip_buddy_agent` | `RawLLM` (constructed internally) | `TOOLS` (plain dicts) | **Encapsulated** — same `invoke_with_multiple_tools_in_agentic_react_loop`, but on `RawLLM` | `user_question_query` only (RAG retrieved internally) |
+
+**What each contrast teaches:**
+
+- `run_agent` vs `run_agent_2` — same `LangChainLLM + TOOLS_ANNOTATED` engine, same
+  multi-round result, but `run_agent` **shows every step** (`invoke_raw → tool_calls → ToolMessage`),
+  while `run_agent_2` **hides it** inside the wrapper method. Compare them to understand what
+  `invoke_with_multiple_tools_in_agentic_react_loop` does internally.
+
+- `run_agent_2` vs `run_trip_buddy_agent` — same encapsulated loop method
+  (`invoke_with_multiple_tools_in_agentic_react_loop`), but different engines:
+  `LangChainLLM + TOOLS_ANNOTATED` vs `RawLLM + TOOLS`. Same result, different SDK plumbing.
+  Run both on the same question to see that the output is identical.
+
+- `run_agent` vs `run_trip_buddy_agent` — the furthest-apart pair: manual vs encapsulated,
+  LangChain vs raw SDK, `TOOLS_ANNOTATED` vs `TOOLS`. All three dimensions flip at once.
+
+#### Why `run_agent_2` and `run_trip_buddy_agent` take different input shapes
+
+Both call `invoke_with_multiple_tools_in_agentic_react_loop`, but they pass in **different
+input types** — and that difference is not arbitrary.
+
+`invoke_with_multiple_tools_in_agentic_react_loop` accepts multiple input shapes via an
+internal coercion step (`_coerce_to_role_dicts` / `_coerce_to_lc_messages`):
+
+| Input type | How the method handles it |
+|---|---|
+| `Prompt` | calls `.to_lc_messages()` → builds `[SystemMessage(...), HumanMessage(...)]` with role + task + rag_context + user_query all baked in |
+| `list[BaseMessage]` | passed through directly — no transformation |
+
+So **mechanically**, you *could* swap one for the other. But the right choice depends on
+**who owns the prompt structure**:
+
+**`run_agent_2` uses `list[BaseMessage]`** because the caller already passes a fully-formed
+`system_prompt` string. There is no internal RAG retrieval, no task block, no structured
+sections — just a system role and a user question. Two message objects is the complete input.
+
+```python
+# run_agent_2 — caller owns the full prompt; nothing to assemble internally
+messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_question)]
+result = self.llm.invoke_with_multiple_tools_in_agentic_react_loop(messages)
+```
+
+**`run_trip_buddy_agent` uses `Prompt`** because the method itself assembles the prompt
+internally — it retrieves RAG context, constructs a multi-section task block, and combines
+role + task + rag_context + user_query. `Prompt.to_lc_messages()` formats all four sections
+into the correct `[SystemMessage, HumanMessage]` structure so the method does not have to
+do string concatenation manually.
+
+```python
+# run_trip_buddy_agent — method owns the prompt; Prompt assembles the sections
+result = RawLLM(tools=TOOLS).invoke_with_multiple_tools_in_agentic_react_loop(
+    Prompt(
+        role="You are Trip Buddy ...",
+        task="1. Use fetch_destinations ...\n2. Use compute_trip_cost ...",
+        rag_context=f"Travel notebook:\n{retrieved_context}",   # ← dynamically retrieved
+        user_query=user_question_query,
+    )
+)
+```
+
+If you replaced the `Prompt` in `run_trip_buddy_agent` with
+`[SystemMessage(content=system_prompt), HumanMessage(content=user_question_query)]`,
+you would have to manually concatenate role + task + rag_context into `system_prompt` —
+which is exactly what `Prompt.to_lc_messages()` does. You'd be re-implementing it by hand.
+
+**Rule of thumb — when to use which:**
+
+| Situation | Use |
+|---|---|
+| Caller owns the full `system_prompt` string; nothing to assemble inside | `list[BaseMessage]` |
+| Method assembles the prompt internally (role + task + RAG context + user query) | `Prompt` |
+
+**Why `run_agent_2` can't simply swap in a `Prompt` with `role=system_prompt`:**
+Technically `Prompt(role=system_prompt, task="", rag_context="", user_query=user_question)`
+would work — `Prompt` renders `role` as the system body. But it forces the caller to know
+about `Prompt`'s internal fields (`task`, `rag_context`) just to pass empty strings for them,
+which is unnecessary boilerplate when a plain message list is sufficient. Use `Prompt` only
+when you have all four sections to fill.
+
+**Why `run_trip_buddy_agent` can't simply use a message list:**
+It could, but only by building the system message like this:
+
+```python
+SystemMessage(content=(
+    "You are Trip Buddy...\n\n"
+    "When the user asks about a trip:\n1. Use fetch_destinations...\n"
+    f"Travel notebook:\n{retrieved_context}"
+))
+```
+
+That is manual assembly of exactly what `Prompt` does — more fragile, harder to read, and
+loses the named-field clarity that makes the prompt structure self-documenting.
+
+**Why `run_trip_buddy_agent` lives in `ReActAgent` despite using `RawLLM + TOOLS`:**
+It is grouped here for conceptual proximity — it is the raw-SDK counterpart to `run_agent`,
+answering the question "what does the same multi-round loop look like without LangChain?"
+It does **not** use `self.llm` or `self.tool_map` (which only work with `TOOLS_ANNOTATED`).
+It constructs its own `RawLLM(tools=TOOLS)` inside the method body, so the `ReActAgent`
+`__init__` constraint (attribute `.name`, `.invoke()`) does not apply to it.
+
+---
+
 ## 12. References
 
 - **OpenAI — Function Calling guide** (parallel function calling, `parallel_tool_calls`,

@@ -166,6 +166,10 @@ class RawLLM:
     def is_sdk_client_available(self) -> bool:
         return self._client is not None
 
+    def get_tools(self) -> list[dict]:
+        """Return the tools this instance was constructed with (empty list if none)."""
+        return self._tools or []
+
 
     def __repr__(self) -> str:
         return f"RawLLM({self._provider}:{self._model})" if self.is_sdk_client_available else "RawLLM(none)"

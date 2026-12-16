@@ -9,11 +9,10 @@ import os
 # ----------------------------------------
 from datetime import datetime
 from zoneinfo import ZoneInfo
-
 # ----------------------------------------
-# TOOLS = [db_lookup, list_destinations, compute_trip_cost, ..]
-# TOOL_MAP = {t.name: t for t in TOOLS}
-# ----------------------------------------
+# =============================================================================
+# Tools (the LLM/Agent decides when to call these)
+# =============================================================================
 @tool # mandatory decorator: Registers the function as a tool the agent can offer to the model.
 def current_time(timezone: str = "Asia/Kolkata") -> str: # timezone: str = "Asia/Kolkata" Becomes the input schema: one text argument, optional, with a default.
     # a clear docstring (so the model knows *when* to use it)(with an `Args:` section) becomes the description. 
@@ -153,6 +152,8 @@ def websearch(keywords: str, region: str = "in-en", max_results: int = 5) -> str
 
 # ----------------------------------------
 
+# lightweight - lookup place is a mock tool mimicked to showcase fetch_destinations when db (not even local db) is not available
+# lookup_place naming is same as fetch_destinations - used a different name to seggregate the mock vs real fetching
 @tool
 def lookup_place(place: str) -> dict:
     """
@@ -170,18 +171,20 @@ def lookup_place(place: str) -> dict:
         return {"error": f"{place} not found"}
     return {"place": place.title(), **record}
     
-    
-# @tool
-# def db_lookup(place: str) -> dict:
-#     """Fetch a destination's trip type, best months, stay, room price, travel cost and daily spend from the database."""
-#     record = fetch_place(place)
-#     return record if record else {"error": f"{place} not found. Use list_destinations to see valid places."}
-    
-    
-# @tool
-# def list_destinations() -> list[dict]:
-#     """Return all destinations in the database."""
-#     return list_places()
+#  fetch_destinations is just a wrapper on fetch_place_fast ..
+@tool
+def fetch_destinations(place: str) -> dict:
+    """Fetch a destination's trip type, best months, stay, room price, travel cost and daily spend from the database."""
+    from local_demo_db.sqlite_demo_db_calls import fetch_place_fast_2
+    record = fetch_place_fast_2(place)
+    return record if record else {"error": f"{place} not found. Use list_destinations to see valid places."}
+
+# DB Util method wrapped as a tool
+@tool
+def list_destinations() -> list[dict]:
+    """Return all destinations in the database."""
+    from local_demo_db.sqlite_demo_db_calls import list_destinations
+    return list_destinations()
 
 
 # ----------------------------------------
@@ -394,4 +397,68 @@ async def check_warehouse_inventory(product_id: str, warehouse: str) -> dict: # 
 # await main()
 
 # ----------------------------------------
+from local_demo_db.sqlite_demo_db_calls import fetch_place_fast, fetch_place_fast_2, list_destinations as list_destinations_unannotated
+TOOLS = [
+    # {
+    #     "name": "lookup_place",
+    #     "description": "Look up a destination's trip type and prices (room, travel, daily spend).",
+    #     "parameters": {
+    #         "type": "object",
+    #         "properties": {
+    #             "place": {"type": "string", "description": "Destination name, e.g. Goa, Coorg, Manali"},
+    #         },
+    #         "required": ["place"],
+    #     },
+    #     "function": lookup_place,
+    # },
+    {
+        "name": "fetch_place",
+        "description": (
+            "Look up a destination's full details from the database: "
+            "trip type, best months, stay name, room price, travel mode, "
+            "travel cost, and daily spend per person."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "place": {"type": "string", "description": "Destination name or ID, e.g. Goa, COORG, Manali"},
+            },
+            "required": ["place"],
+        },
+        "function": fetch_place_fast,
+    },
+    {
+        "name": "compute_trip_cost",
+        "description": (
+            "Compute rooms needed, stay share, food & fun, and total cost per person. "
+            "One room fits 2 people. Optionally checks against a budget."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "travel_cost_per_person": {"type": "number"},
+                "room_price_per_night":   {"type": "number"},
+                "daily_spend_per_person": {"type": "number"},
+                "people":                 {"type": "integer", "description": "Number of friends"},
+                "nights":                 {"type": "integer"},
+                "budget_per_person":      {"type": ["number", "null"], "description": "Optional budget cap per person"},
+            },
+            "required": ["travel_cost_per_person", "room_price_per_night", "daily_spend_per_person", "people", "nights"],
+        },
+        "function": compute_trip_cost,
+    },
+    {
+        "name": "list_destinations",
+        "description": "Return all destinations in the database as a list of dicts (place_id, name, trip_type, best_months).",
+        "parameters": {
+            "type": "object",
+            "properties": {},   # no parameters — takes no arguments
+            "required": [],
+        },
+        "function": list_destinations_unannotated,
+    },
+]
+TOOLS_ANNOTATED = [fetch_destinations, list_destinations, compute_trip_cost]
+TOOLS_MAP = {t["name"]: t for t in TOOLS}
+TOOL_FN_MAP = {t["name"]: t["function"] for t in TOOLS}
 
