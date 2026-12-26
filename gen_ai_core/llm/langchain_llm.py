@@ -248,3 +248,6 @@ class LangChainLLM:
         # Text-only (uses _llm_base, no tools). For tool calling, skip chain() and use invoke_with_tools().
         from langchain_core.output_parsers import StrOutputParser
         return prompt | self._llm_base | StrOutputParser()
+
+    def with_structured_output(self, schema):
+        return self._llm_base.with_structured_output(schema)

@@ -11,12 +11,12 @@ import gradio as gr
 from gen_ai_core.agents.simple_react_agent import ReActAgent
 from gen_ai_core.llm.raw_llm import RawLLM
 from gen_ai_core.llm.langchain_llm import LangChainLLM
-from capability.demo_tools import TOOLS
+from capability.demo_tools import TOOLS, TOOLS_ANNOTATED
 
 # Single shared instance — created once at module load.
 # RawLLM branch: no LangChainLLM constructed, no TOOLS_ANNOTATED needed.
 # _agent = ReActAgent(llm=RawLLM(tools=TOOLS), max_steps=20)
-_agent = ReActAgent(llm=LangChainLLM(tools=TOOLS), max_steps=20)
+_agent = ReActAgent(llm=LangChainLLM(tools=TOOLS_ANNOTATED), max_steps=20)
 
 # _agent is reused per chat message instead of _agent obj re-instantiation per message
 def _trip_planner_chat_handler(message, _history):
@@ -24,7 +24,8 @@ def _trip_planner_chat_handler(message, _history):
     try:
         # run_trip_buddy_agent only needs the user question — RAG retrieval
         # and prompt assembly happen inside the method.
-        return _agent.run_trip_buddy_agent(message)
+        return _agent.run_trip_buddy_agent_2(message)
+        # return _agent.run_trip_buddy_agent(message)
     except Exception as e:
         return (
             f"Something went wrong: {e}\n\n"

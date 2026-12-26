@@ -15,6 +15,7 @@ class Prompt:
     output_format: str = ""
     constraints: list[str] = field(default_factory=list)
     rag_context: str = ""
+    recalled_long_term_mem: str = ""
     assistant_priming: str = ""
     user_query: str = ""
 
@@ -29,6 +30,8 @@ class Prompt:
         )
         if self.rag_context:
             base_sys_prompt += f"\n\n[RETRIEVED CONTEXT — answer using ONLY this when relevant]\n{self.rag_context}"
+        if self.recalled_long_term_mem:
+            base_sys_prompt += f"\n\n[LONG TERM MEMORY RECALLED — This contains semantic memory, episodic memory and procedural memory — this is what you already should be knowing. Recall these information while answering]\n{self.recalled_long_term_mem}"
         return base_sys_prompt
 
     def to_role_dicts(self) -> list[dict[str, str]]:

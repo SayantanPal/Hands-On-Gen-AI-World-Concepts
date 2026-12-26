@@ -1603,6 +1603,162 @@ def demo_run_agent_via_raw_llm_single_pass() -> None:
     print("\n\n")
 
 
+# ===========================================================================
+# Demo: Stateless vs Stateful conversation using run_trip_buddy_agent_2
+# ===========================================================================
+#
+# STATELESS (demo_stateless_conversation):
+#   Each call to run_trip_buddy_agent_2 passes an empty session_mem=[].
+#   The agent has no memory of prior turns within the session.
+#   Follow-up questions like "make it 5 friends instead" fail because
+#   there is no prior context — the agent treats every question as brand new.
+#
+# STATEFUL (demo_stateful_conversation):
+#   session_mem is owned by the caller and fed back each turn via
+#   run_trip_buddy_agent_2_with_session_mem. The returned updated list
+#   becomes the input to the next call — a stateful feedback loop.
+#   Follow-up questions resolve correctly because the model receives
+#   the full prior conversation as context.
+#   At the end, save_session flushes short-term → long-term memory.
+#
+# SAME question sequence in both — the contrast in answers shows why
+# session memory matters for multi-turn conversations.
+
+def demo_stateless_conversation() -> None:
+    """Each question is independent — no session history carried forward.
+
+    Demonstrates the stateless pattern: run_trip_buddy_agent_2 is called
+    with [] every time, so the agent never sees prior turns. Follow-up
+    questions that refer to earlier context ("make it 5 friends instead")
+    get incomplete or confused answers because there is no shared state.
+    """
+    from gen_ai_core.agents.simple_react_agent import ReActAgent
+    print("\n" + "=" * 70)
+    print("  DEMO: Stateless conversation (no session memory)")
+    print("=" * 70)
+
+    agent = ReActAgent(llm=LangChainLLM(tools=TOOLS_ANNOTATED), max_steps=20)
+
+    questions = [
+        "We are 4 friends with ₹12,000 each. Can we do Goa for 3 nights?",
+        "What if we make it 5 friends instead?",  # ← breaks: agent has no memory of "4 friends / Goa"
+        "How about Manali for the same group?",   # ← breaks: "same group" refers to nothing
+    ]
+
+    for q in questions:
+        print(f"\nYou: {q}")
+        # passing [] every time — no history carried forward, each call is fully independent
+        reply = agent.run_trip_buddy_agent_2(q, [])
+        print(f"Trip Buddy: {reply[:300]}...")
+
+    print("\n" + "-" * 70)
+    print("  Notice: Q2 and Q3 gave incomplete/confused answers because the agent")
+    print("  had no memory of Q1. Each call started fresh with an empty context.")
+    print("-" * 70 + "\n")
+
+
+def demo_stateful_conversation() -> None:
+    """Session history is carried forward — each turn sees all prior context.
+
+    Demonstrates the stateful pattern: run_trip_buddy_agent_2_with_session_mem
+    returns the updated session_mem list, which the caller passes back on the
+    next turn. The agent receives the full conversation history each time, so
+    follow-up questions ("make it 5 friends instead") resolve correctly.
+
+    At the end, save_session flushes short-term → long-term memory so the
+    group's preferences are remembered across future sessions.
+    """
+    from gen_ai_core.agents.simple_react_agent import ReActAgent, ltm
+    from gen_ai_core.agents.memory.agent_memory import save_session
+    print("\n" + "=" * 70)
+    print("  DEMO: Stateful conversation (session memory carried forward)")
+    print("=" * 70)
+
+    agent = ReActAgent(llm=LangChainLLM(tools=TOOLS_ANNOTATED), max_steps=20)
+    session_mem = []  # ← caller owns the state; starts empty each session
+
+    questions = [
+        "We are 4 friends with ₹12,000 each. Can we do Goa for 3 nights?",
+        "What if we make it 5 friends instead?",  # ← works: agent sees Q1 in session_mem
+        "How about Manali for the same group?",   # ← works: agent knows group size from history
+    ]
+
+    for q in questions:
+        print(f"\nYou: {q}")
+        # pass session_mem in → get updated session_mem back → feed to next turn
+        session_mem = agent.run_trip_buddy_agent_2_with_session_mem(q, session_mem)
+        # last two items are always the user turn and the assistant reply just added
+        print(f"Trip Buddy: {session_mem[-1]['content'][:300]}...")
+
+    # end of session: flush short-term → long-term memory so group preferences persist
+    # LangChainLLM()._llm_base is the plain model without tools — extraction needs no tools
+    items, report =  agent.save_session_to_ltm([{"role": m["role"], "content": text_of(m["content"])} for m in (session_mem or [])])
+    print(f"\n[Memory pipeline: {len(items)} item(s) extracted from {len(session_mem)} messages]")
+    for r in report:
+        old = f" (was: {r['old']})" if r.get("old") else ""
+        print(f"  {r['action']} {r['type']}: {r['text']}{old}")
+
+    print("\n" + "-" * 70)
+    print("  Notice: Q2 and Q3 resolved correctly because session_mem carried")
+    print("  the full prior context. Long-term memory was saved at the end.")
+    print("-" * 70 + "\n")
+
+def demo_stateless_interactive_chat() -> None:
+    from gen_ai_core.agents.simple_react_agent import ReActAgent
+    print("\n" + "=" * 70)
+    print("  DEMO: Stateless conversation (no session memory — each turn is independent)")
+    print("=" * 70)
+
+    agent = ReActAgent(llm=LangChainLLM(tools=TOOLS_ANNOTATED), max_steps=20)
+    while True:
+        user_input = input("You: ").strip()
+        # pass current session_mem in, get updated session_mem back
+        reply = agent.run_trip_buddy_agent_2(user_input)
+        # last item is always the assistant reply
+        print(f"Trip Buddy: {reply[:1000]}")
+
+        if user_input.lower() in ("quit", "exit"):
+            break
+
+def text_of(content) -> str:
+    """Chat UIs sometimes store a message as plain text, sometimes as a list of parts. Get the text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    return str(content)
+
+def demo_stateful_interactive_chat() -> None:
+    from gen_ai_core.agents.simple_react_agent import ReActAgent
+    print("\n" + "=" * 70)
+    print("  DEMO: Stateful conversation (session memory carried forward)")
+    print("=" * 70)
+
+    agent = ReActAgent(llm=LangChainLLM(tools=TOOLS_ANNOTATED), max_steps=20)
+    session_mem = []  # ← caller owns the state; starts empty each session
+    while True:
+        user_input = input("You: ").strip()
+        # pass current session_mem in, get updated session_mem back
+        session_mem = agent.run_trip_buddy_agent_2_with_session_mem(user_input, session_mem)
+        # last item is always the assistant reply
+        print(f"Trip Buddy: {session_mem[-1]['content']}")
+
+        if user_input.lower() in ("quit", "exit"):
+            options = input("Would you like to save the session [y/N]: ").strip()
+            if options.lower in ("y", "yes", "yeah"):
+                chat = [{"role": m["role"], "content": text_of(m["content"])} for m in (session_mem or [])]
+                if not chat:
+                    print("Nothing to save: the session chat is empty.")
+                    break
+                _, report = agent.save_session_to_ltm(chat)
+                saved_lines = [f"**Saved from {len(chat)} chat messages:**"]
+                saved_lines += [f"- `{r['action']}` {r['type']}: {r['text']}" + (f" (was: {r['old']})" if r.get("old") else "")
+                          for r in report] or ["- nothing worth remembering"]
+                print("[memory] pipeline:", [(r["action"], r["type"]) for r in report])
+                print("\n".join(saved_lines))
+            break
+
+
 # uv run --active python demo_driver/my_trip_planner_demo/my_trip_planner.py
 def main() -> None:
     banner("LLM with No In-Built Tool Calling Capability")
@@ -1623,9 +1779,15 @@ def main() -> None:
     # demo_react_loop_v2()                                          # ReAct loop via RawLLM.invoke_with_multiple_tools_in_agentic_react_loop
     # demo_react_loop_langchain()                                   # ReAct loop (LangChain) — same tools, same result
     # demo_react_loop_langchain_v2()                                # ReAct loop via LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    demo_run_agent()
+    # demo_run_agent()
     # demo_run_agent_via_langchain_single_pass()                    # same agent query, single-pass via LangChainLLM.invoke_with_tools (quiet failure)
     # demo_run_agent_via_raw_llm_single_pass()                      # same agent query, single-pass via RawLLM.generate_response_content (loud crash)
+    #
+    # demo_stateless_conversation()                                 # same 3 questions, no session memory — Q2/Q3 fail (no prior context)
+    # demo_stateful_conversation()                                  # same 3 questions, session memory fed back — Q2/Q3 resolve correctly + LTM saved
+    # demo_stateless_interactive_chat()
+    demo_stateful_interactive_chat()
+
 if __name__ == "__main__":
     main()
 

@@ -7,7 +7,21 @@ from config.settings import Settings, get_settings
 from gen_ai_core.llm.langchain_llm import LangChainLLM
 from gen_ai_core.llm.raw_llm import RawLLM
 from capability.demo_tools import TOOLS_ANNOTATED, TOOLS
+from rag.rag_core import embedder
+from gen_ai_core.agents.memory.agent_memory import LongTermMemory
 
+SHORT_TERM_LIMIT = 10                    # how many recent chat messages we send with each question
+def trim(messages: list[dict], keep_last: int = 10) -> list[dict]:
+    """Short-term memory has a size limit (the context window). Keep only the last few messages."""
+    return messages[-keep_last:]
+
+def text_of(content) -> str:
+    """Chat UIs sometimes store a message as plain text, sometimes as a list of parts. Get the text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    return str(content)
 
 class ReActAgent:
     def __init__(self,
@@ -16,6 +30,7 @@ class ReActAgent:
                  settings: Settings | None = None,
                  max_steps: int = 8):
         self.max_steps = max_steps
+        self.ltm = LongTermMemory(embed=embedder.get_embedder_model(kind="huggingface"))
 
         # Derive the right tools format from the LLM type:
         #   RawLLM       → needs plain-dict TOOLS       (t["name"] / t["function"])
@@ -81,27 +96,35 @@ class ReActAgent:
     #
     # Same signature (user_question, system_prompt) and same multi-round capability.
 
-    def run_agent_2(self, user_question: str, system_prompt: str) -> str:
+    def run_agent_2(self, user_question: str, system_prompt: str, session_mem: list | None) -> str:
         """Multi-round ReAct loop — delegates to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop.
 
         Functionally equivalent to run_agent (both are multi-round), but the loop
         is encapsulated inside LangChainLLM rather than hand-driven here.
         invoke_with_multiple_tools_in_agentic_react_loop accepts list[BaseMessage]
         directly, so the message structure is identical to run_agent.
+        Inject session history between system and current user turn
         """
         if isinstance(self.llm, RawLLM):
             # RawLLM expects role dicts — pass the already-rendered system_prompt directly.
             # _coerce_to_role_dicts branch 2 accepts list[dict] and passes it through as-is.
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user",   "content": user_question},
-            ]
+            messages = [{"role": "system", "content": system_prompt}]
+            if session_mem: # short-term session memory
+                for m in trim(session_mem, SHORT_TERM_LIMIT):
+                    # m["role"] is already "user" or "assistant" in the session dict format — those are valid OpenAI role strings
+                    # here it does not require explicit message object based on role check
+                    messages.append({"role": m["role"], "content": text_of(m["content"])})
+            messages.append({"role": "user", "content": user_question})
         else:
-            from langchain_core.messages import HumanMessage, SystemMessage
+            from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
             # Same message list as run_agent — the loop method accepts list[BaseMessage]
             # via _coerce_to_lc_messages branch 2 (isinstance(prompt, list)).
-            messages: list[Any] = [SystemMessage(content=system_prompt),
-                                   HumanMessage(content=user_question)]
+            messages: list[Any] = [SystemMessage(content=system_prompt)]
+            if session_mem: # short-term session memory
+                for m in trim(session_mem, SHORT_TERM_LIMIT):
+                    text = text_of(m["content"])
+                    messages.append(HumanMessage(content=text) if m["role"] == "user" else AIMessage(content=text))
+            messages.append(HumanMessage(content=user_question))
         result = self.llm.invoke_with_multiple_tools_in_agentic_react_loop(messages, max_iterations=self.max_steps)
         return result["text"]
 
@@ -176,7 +199,7 @@ class ReActAgent:
         return result["text"]
 
     # B.
-    def run_trip_buddy_agent_2(self, user_question_query: str) -> str:
+    def run_trip_buddy_agent_2(self, user_question_query: str, session_mem: list = None) -> str:
         """LangChainLLM counterpart to run_trip_buddy_agent — same Trip Buddy prompt, different engine.
 
         Builds the identical Prompt (role, task, RAG context) as run_trip_buddy_agent,
@@ -214,12 +237,39 @@ class ReActAgent:
             ),
             rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
             user_query=user_question_query,
+            recalled_long_term_mem = self.ltm.recall(user_question_query) # Long Term Memory
         )
 
         # Delegate to run_agent_2 — LangChainLLM + TOOLS_ANNOTATED multi-round loop.
         # get_base_system_prompt() folds role + task + rag_context into the system string
         # that run_agent_2 wraps in a SystemMessage internally.
+        session_mem = session_mem or []
         return self.run_agent_2(
             user_question=prompt.user_query,
             system_prompt=prompt.get_base_system_prompt(),
+            session_mem = session_mem
         )
+
+    def run_trip_buddy_agent_2_with_session_mem(self, user_question_query: str, session_mem: list):
+        """Send a message. `session_mem` is the short-term memory."""
+        session_mem = session_mem or []
+        if not user_question_query.strip():
+            return session_mem
+        try:
+            response = self.run_trip_buddy_agent_2(user_question_query, session_mem)
+        except Exception as e:
+            response = f"Something went wrong: {e}"
+        return session_mem + [{"role": "user", "content": user_question_query}, {"role": "assistant", "content": response}]
+
+    def save_session_to_ltm(self, messages: list[dict]) -> tuple[list[MemoryItem], list[dict]]:
+        """The whole pipeline, run when a chat ends: short-term messages → long-term memory."""
+        from gen_ai_core.agents.memory.agent_memory import extract_memories
+        extractor_llm = LangChainLLM()
+        if not messages:
+            return [], []
+        items = extract_memories(messages, self.ltm, extractor_llm)
+        return items, self.ltm.store_memories(items)
+
+    def clear_long_term_mem(self):
+        self.ltm.forget_everything()
+        return "All long-term memory deleted.", ltm.as_markdown()
