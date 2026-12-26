@@ -87,9 +87,11 @@ class LangChainLLM:
 
     def invoke(self, prompt: Prompt) -> str:
         """Plain text completion — uses base model (no tool calling)."""
+        # using LC inbuilt invoke method
         resp = self._llm_base.invoke(prompt.to_lc_messages())
         return getattr(resp, "text", None) or resp.content
 
+    # used for harnessing a multi-round ReAct loop outside
     def invoke_raw(self, messages: list) -> Any:
         """Return the raw AIMessage from the tool-bound model — no execution, no summarisation.
 
@@ -104,7 +106,7 @@ class LangChainLLM:
             AIMessage — with .tool_calls populated if the model wants to call a tool,
             or with .content set if it has a final answer.
         """
-        return self._llm.invoke(messages)  # _llm = _llm_base.bind_tools(tools)
+        return self._llm.invoke(messages)  # tool bound llm is _llm = _llm_base.bind_tools(tools)
 
     def invoke_with_tools(self, prompt: Any, variables: dict | None = None) -> dict:
         """Single-pass tool calling: model requests tools → we execute → model summarises.

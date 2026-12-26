@@ -1438,9 +1438,11 @@ def demo_run_agent():
                         ).get_base_system_prompt()
 
     from gen_ai_core.agents.simple_react_agent import ReActAgent
-    agent = ReActAgent(tools = TOOLS_ANNOTATED)
     # run_agent(user_question, system_prompt) — note argument order: user question first, system prompt second
-    final_answer = agent.run_agent(user_question_query, sys_prompt)
+    # final_answer = ReActAgent(tools = TOOLS_ANNOTATED).run_agent(user_question_query, sys_prompt) # uses default LC
+    final_answer = ReActAgent().run_agent(user_question_query, sys_prompt) # uses default LC
+    # final_answer = ReActAgent(LangChainLLM(tools=TOOLS_ANNOTATED)).run_agent_2(user_question_query, sys_prompt)
+    # final_answer = ReActAgent(RawLLM(tools=TOOLS)).run_agent_2(user_question_query, sys_prompt)
     print(f"\n[Agent] Trip Buddy answered:\n{final_answer}")
 
 #

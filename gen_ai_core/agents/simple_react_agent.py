@@ -20,7 +20,8 @@ class ReActAgent:
         # Derive the right tools format from the LLM type:
         #   RawLLM       → needs plain-dict TOOLS       (t["name"] / t["function"])
         #   LangChainLLM → needs StructuredTool TOOLS_ANNOTATED (t.name / t.invoke())
-        # If no llm is passed, default to LangChainLLM + TOOLS_ANNOTATED.
+        # If NO llm is passed, DEFAULT to LangChainLLM + TOOLS_ANNOTATED.
+        # If tools is already passed to LLM then tools passed to LLM constructor gets priority over Agent class constructor wrapper
         if isinstance(llm, RawLLM):
             self.llm = llm
             # get_tools() is the public accessor — avoids coupling to the private _tools attribute.
@@ -43,14 +44,23 @@ class ReActAgent:
             else:
                 self.llm = LangChainLLM(settings or get_settings(), tools=self.lc_tools) # construct fresh
 
-    # ── Simple agent ReAct loop ─────────────────────────────────────────────────────────
+
+    # ── Encapsulated multi-round loop — counterpart to run_agent ──────────────────────────
+    # run_agent   → manually drives the ReAct loop ONLY using LangChainLLM: invoke_raw → inspect tool_calls → loop
+    # run_agent_2 → delegates the loop to LangChainLLM/RawLLM .invoke_with_multiple_tools_in_agentic_react_loop
+    #               Same multi-round capability, the loop logic lives inside LangChainLLM.
+    #
+
+    # ── Simple agent ReAct loop using LangChainLLM ─────────────────────────────────────────────────────────
+    # run_agent calls self.llm.invoke_raw(messages) — this is still a LangChainLLM-only method
     def run_agent(self, user_question: str, system_prompt: str) -> str:
         from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
         messages: list[Any] = [SystemMessage(content=system_prompt),
                                HumanMessage(content=user_question)]
 
         for iteration in range(1, self.max_steps + 1):  # 1-based so the log reads "round 1", "round 2", ...
-            response = self.llm.invoke_raw(messages) # invoke_raw returns the raw AIMessage — tool_calls intact — so the loop can inspect and continue
+            response = LangChainLLM(tools=TOOLS_ANNOTATED).invoke_raw(messages)
+            # response = self.llm.invoke_raw(messages) # invoke_raw returns the raw AIMessage — tool_calls intact — so the loop can inspect and continue
             messages.append(response)
 
             # No tool calls requested → the model is done, this is the final answer
@@ -67,22 +77,10 @@ class ReActAgent:
 
     # ── RawLLM encapsulated loop — raw-SDK counterpart to run_agent_2 ─────────────────────
     # run_agent_2  → LangChainLLM + TOOLS_ANNOTATED + list[BaseMessage]
-    # run_agent_3  → RawLLM       + TOOLS           + list[role dicts]
+    # run_agent_2  → RawLLM       + TOOLS           + list[role dicts]
     #
     # Same signature (user_question, system_prompt) and same multi-round capability.
-    # The only difference is the engine: run_agent_3 uses the raw SDK instead of LangChain.
-    # _coerce_to_role_dicts inside RawLLM accepts a plain list of role dicts (branch 2),
-    # so no Prompt wrapper is needed — the two strings map directly to system/user roles.
 
-
-    # ── Encapsulated multi-round loop — counterpart to run_agent ──────────────────────────
-    # run_agent   → manually drives the ReAct loop: invoke_raw → inspect tool_calls → loop
-    # run_agent_2 → delegates the loop to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop
-    #               Same multi-round capability, the loop logic lives inside LangChainLLM.
-    #
-    # The single-pass teaching point (invoke_with_tools limitation) is already covered by
-    # demo_single_pass_limitation_using_langchain_llm in my_trip_planner.py — no need to
-    # duplicate it here.
     def run_agent_2(self, user_question: str, system_prompt: str) -> str:
         """Multi-round ReAct loop — delegates to LangChainLLM.invoke_with_multiple_tools_in_agentic_react_loop.
 
@@ -91,21 +89,39 @@ class ReActAgent:
         invoke_with_multiple_tools_in_agentic_react_loop accepts list[BaseMessage]
         directly, so the message structure is identical to run_agent.
         """
-        from langchain_core.messages import HumanMessage, SystemMessage
-        # Same message list as run_agent — the loop method accepts list[BaseMessage]
-        # via _coerce_to_lc_messages branch 2 (isinstance(prompt, list)).
-        messages: list[Any] = [SystemMessage(content=system_prompt),
-                               HumanMessage(content=user_question)]
+        if isinstance(self.llm, RawLLM):
+            # RawLLM expects role dicts — pass the already-rendered system_prompt directly.
+            # _coerce_to_role_dicts branch 2 accepts list[dict] and passes it through as-is.
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user",   "content": user_question},
+            ]
+        else:
+            from langchain_core.messages import HumanMessage, SystemMessage
+            # Same message list as run_agent — the loop method accepts list[BaseMessage]
+            # via _coerce_to_lc_messages branch 2 (isinstance(prompt, list)).
+            messages: list[Any] = [SystemMessage(content=system_prompt),
+                                   HumanMessage(content=user_question)]
         result = self.llm.invoke_with_multiple_tools_in_agentic_react_loop(messages, max_iterations=self.max_steps)
         return result["text"]
 
-    # ── RawLLM demo multi-round ReAct loop — raw SDK counterpart to run_agent USING RCTFC SYS PROMPT + DB TOOLS + CALC. TOOLS + BASIC RAG ──────────────────
-    # run_agent          → LangChainLLM + TOOLS_ANNOTATED  (LangChain ReAct loop via invoke_raw)
-    # run_trip_buddy_agent → RawLLM + TOOLS               (raw SDK ReAct loop via invoke_with_multiple_tools_in_agentic_react_loop)
+
+    # A. run_trip_buddy_agent   → always RawLLM   + TOOLS            + Prompt passed to invoke_with_multiple_tools_in_agentic_react_loop
+    # B. run_trip_buddy_agent_2 → RawLLM/LangChainLLM + TOOLS_ANNOTATED + same Prompt, rendered to system_prompt string, delegates to run_agent_2
     #
-    # Same multi-round capability, different engine. RAG context is retrieved internally
-    # so the caller only passes the user question. Compare output with run_agent to see
-    # that both engines produce the same result — only the plumbing differs.
+    # Same role/task/RAG context — different engine. run_agent_2 accepts (user_question, system_prompt)
+    # so Prompt.get_base_system_prompt() renders role+task+rag_context into the system string,
+    # and user_question_query is passed as the user turn.
+
+
+
+    # A. ── RawLLM demo multi-round ReAct loop — raw SDK counterpart to run_agent USING RCTFC SYS PROMPT + DB TOOLS + CALC. TOOLS + BASIC RAG ──────────────────
+    # run_agent          → LangChainLLM + TOOLS_ANNOTATED        (LangChain ReAct loop via invoke_raw)
+    # run_trip_buddy_agent → RawLLM + TOOLS (not ANNOTATED one)  (raw SDK ReAct loop via invoke_with_multiple_tools_in_agentic_react_loop)
+    #
+    # Same multi-round capability, different engine.
+    # RAG context is retrieved internally so the caller only passes the user question.
+    # Compare output with run_agent to see that both engines produce the same result — only the plumbing differs.
     def run_trip_buddy_agent(self, user_question_query: str) -> str:
         """Multi-round ReAct loop using RawLLM + TOOLS (plain dicts).
 
@@ -130,39 +146,36 @@ class ReActAgent:
             )
         )
 
-        # invoke_with_multiple_tools_in_agentic_react_loop keeps tools bound every round —
-        # no single-pass limitation. The model can call fetch_place then compute_trip_cost
-        # in separate rounds, same as run_agent does via LangChainLLM.invoke_raw.
-        #
         # Use self.raw_tools if a RawLLM was passed to __init__ (plain dicts already set).
         # Otherwise fall back to the module-level TOOLS — RawLLM always needs plain dicts,
         # never TOOLS_ANNOTATED (StructuredTool objects have no ["name"] key → KeyError).
         raw_tools = getattr(self, "raw_tools", TOOLS)
+
+        # invoke_with_multiple_tools_in_agentic_react_loop keeps tools bound every round —
+        # no single-pass limitation. The model can call fetch_place then compute_trip_cost
+        # in separate rounds, same as run_agent does via LangChainLLM.invoke_raw.
+
+        # It always uses RawLLM, regardless of what you passed to __init__. It constructs a brand-new RawLLM instance every call. The self.llm you injected (whether RawLLM or LangChainLLM) is completely ignored.
+        # The only thing it picks up from self is self.raw_tools (the tool list), not the LLM itself.
         result = RawLLM(tools=raw_tools).invoke_with_multiple_tools_in_agentic_react_loop(
-            Prompt(
-                role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
-                task=(
-                    "When the user asks about a trip:\n"
-                    "1. Use fetch_place to fetch the place's prices.\n"
-                    "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
-                    "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
-                    "If the number of friends or nights is missing, ask for it before calculating.\n"
-                    "When the user asks to list places, call list_destinations."
-                ),
-                rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
-                user_query=user_question_query,
-            ),
-            max_iterations=self.max_steps,  # honours the constructor's max_steps cap
-        )
+                                                                                            Prompt(
+                                                                                                role="You are Trip Buddy, a cheerful trip planner for groups of friends travelling from Bengaluru.",
+                                                                                                task=(
+                                                                                                    "When the user asks about a trip:\n"
+                                                                                                    "1. Use fetch_place to fetch the place's prices.\n"
+                                                                                                    "2. Use compute_trip_cost for exact arithmetic (never do the maths yourself)\n"
+                                                                                                    "3. Give a clear answer: can they afford it, cost per person, and 1-2 useful tips\n"
+                                                                                                    "If the number of friends or nights is missing, ask for it before calculating.\n"
+                                                                                                    "When the user asks to list places, call list_destinations."
+                                                                                                ),
+                                                                                                rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
+                                                                                                user_query=user_question_query,
+                                                                                            ),
+                                                                                            max_iterations=self.max_steps,  # honours the constructor's max_steps cap
+                                                                                        )
         return result["text"]
 
-    # ── LangChainLLM demo counterpart to run_trip_buddy_agent ───────────────────────────────────
-    # run_trip_buddy_agent   → RawLLM   + TOOLS            + Prompt passed to invoke_with_multiple_tools_in_agentic_react_loop
-    # run_trip_buddy_agent_2 → LangChainLLM + TOOLS_ANNOTATED + same Prompt, rendered to system_prompt string, delegates to run_agent_2
-    #
-    # Same role/task/RAG context — different engine. run_agent_2 accepts (user_question, system_prompt)
-    # so Prompt.get_base_system_prompt() renders role+task+rag_context into the system string,
-    # and user_question_query is passed as the user turn.
+    # B.
     def run_trip_buddy_agent_2(self, user_question_query: str) -> str:
         """LangChainLLM counterpart to run_trip_buddy_agent — same Trip Buddy prompt, different engine.
 
@@ -186,7 +199,7 @@ class ReActAgent:
             )
         )
 
-        # Build the same Prompt as run_trip_buddy_agent, then render it into the two
+        # Build the same SYSTEM + USER Prompt as run_trip_buddy_agent, then render it into the two
         # string arguments that run_agent_2 expects: system_prompt + user_question.
         # get_base_system_prompt() folds role + task + rag_context into one system string.
         prompt = Prompt(
@@ -202,6 +215,7 @@ class ReActAgent:
             rag_context=f"If the answer is not in the given context, say you don't know.\n Travel notebook (use this for tips and warnings):\n{retrieved_context}",
             user_query=user_question_query,
         )
+
         # Delegate to run_agent_2 — LangChainLLM + TOOLS_ANNOTATED multi-round loop.
         # get_base_system_prompt() folds role + task + rag_context into the system string
         # that run_agent_2 wraps in a SystemMessage internally.
